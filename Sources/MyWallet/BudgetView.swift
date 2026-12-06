@@ -93,7 +93,10 @@ struct BudgetView: View {
 
     var body: some View {
         Group {
-            if store.isLoadBlocked || store.hasPendingSave {
+            if store.isLoading {
+                ProgressView("Otwieranie budżetu…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.isLoadBlocked || store.hasPendingSave {
                 recoveryView
             } else {
                 NavigationSplitView {
@@ -211,6 +214,19 @@ struct BudgetView: View {
                 Text(store.budgetFilePath).font(.caption).textSelection(.enabled)
                 Button("Ponów odczyt") { store.retryLoad() }
                     .buttonStyle(.borderedProminent)
+                Button("Wybierz folder budżetu…") {
+                    guard let url = BudgetFolderPicker.choose() else { return }
+                    Task {
+                        do { try await store.useBudgetFolder(url) }
+                        catch { store.errorMessage = error.localizedDescription }
+                    }
+                }
+                if store.hasLocalBudget {
+                    Button("Użyj danych lokalnych") {
+                        do { try store.useLocalBudget() }
+                        catch { store.errorMessage = error.localizedDescription }
+                    }
+                }
             } else {
                 HStack {
                     Button(store.pendingRecoveryPath == nil ? "Odrzuć niezapisane zmiany" :
@@ -229,9 +245,11 @@ struct BudgetView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(section.rawValue).font(.largeTitle.bold())
-                Text("Domowy budżet · dane lokalne").foregroundStyle(.secondary)
+                Text(store.usesSelectedFolder ? "Domowy budżet · wybrany folder" : "Domowy budżet · dane lokalne")
+                    .foregroundStyle(.secondary)
             }
             Spacer()
+            if store.isSaving { ProgressView("Zapisywanie…").controlSize(.small) }
             if section != .netWorth {
                 Picker("Miesiąc", selection: Binding(get: { selectedMonth }, set: { month = $0 })) {
                     ForEach(document.months, id: \.self) { Text($0).tag($0) }

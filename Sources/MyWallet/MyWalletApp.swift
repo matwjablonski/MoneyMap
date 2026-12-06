@@ -1,7 +1,24 @@
 import SwiftUI
 
+@MainActor
+final class MoneyMapAppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: BudgetStore?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store else { return .terminateNow }
+        if store.hasPendingSave { return .terminateCancel }
+        guard store.isSaving else { return .terminateNow }
+        Task {
+            await store.waitForRemoteSaves()
+            sender.reply(toApplicationShouldTerminate: !store.hasPendingSave)
+        }
+        return .terminateLater
+    }
+}
+
 @main
 struct MyWalletApp: App {
+    @NSApplicationDelegateAdaptor(MoneyMapAppDelegate.self) private var appDelegate
     @StateObject private var store = BudgetStore()
 
     var body: some Scene {
@@ -9,6 +26,7 @@ struct MyWalletApp: App {
             BudgetView()
                 .environmentObject(store)
                 .frame(minWidth: 920, minHeight: 650)
+                .onAppear { appDelegate.store = store }
         }
         .windowStyle(.titleBar)
     }

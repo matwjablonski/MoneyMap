@@ -11,6 +11,7 @@ struct FamilySettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
+            BudgetStorageSettingsView()
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Członkowie rodziny").font(.title2.bold())

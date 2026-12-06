@@ -27,10 +27,14 @@ final class BudgetStore: ObservableObject {
         return Bundle.module.url(forResource: name, withExtension: "json")
     }
 
-    @Published var document: BudgetDocument
+    @Published var document: BudgetDocument {
+        didSet { documentRevision &+= 1 }
+    }
     @Published var errorMessage: String?
     @Published private(set) var isLoadBlocked = false
+    @Published private(set) var isLoading = false
     @Published private(set) var hasPendingSave = false
+    @Published private(set) var isSaving = false
     @Published private(set) var pendingRecoveryPath: String?
     @Published var isRefreshingGoldPrice = false
     @Published var goldPriceError: String?
@@ -44,12 +48,23 @@ final class BudgetStore: ObservableObject {
     @Published var refreshingInvestmentIncomeRateIDs: Set<String> = []
     @Published var investmentIncomeRateErrors: [String: String] = [:]
 
-    private let fileURL: URL
+    private var fileURL: URL
+    private var scopedFolder: ScopedBudgetFolder?
     private let privateDataDirectory: URL?
+    private let localBackupDirectory: URL
+    private let localBudgetURL: URL
+    private var storageBookmarkFailed = false
+    private var migrationPending = false
     var budgetFilePath: String { fileURL.path }
+    var usesSelectedFolder: Bool { scopedFolder != nil }
+    var hasLocalBudget: Bool { FileManager.default.fileExists(atPath: localBudgetURL.path) }
     private var lastSavedDocument: BudgetDocument?
     private var lastSavedData: Data?
     private var pendingDocument: BudgetDocument?
+    private var remoteSaveTask: Task<Void, Never>?
+    private var selectedLoadTask: Task<Void, Never>?
+    private var remoteSaveCount = 0
+    private var documentRevision = 0
     let goldPriceClient: any GoldPriceFetching
     let silverPriceClient: any SilverPriceFetching
     let cryptoPriceClient: any CryptoPriceFetching
@@ -69,7 +84,9 @@ final class BudgetStore: ObservableObject {
          cryptoPriceClient: any CryptoPriceFetching = CoinbaseCryptoPriceClient(),
          stockMarketPriceClient: any StockMarketPriceFetching = YahooStockMarketPriceClient(),
          stockFXRateClient: any StockFXRateFetching = NBPStockFXClient(),
-         privateDataDirectory: URL? = nil) {
+         privateDataDirectory: URL? = nil, scopedFolder: ScopedBudgetFolder? = nil,
+         localBackupDirectory: URL? = nil, localBudgetURL: URL? = nil,
+         defaultBudgetURL: URL? = nil, preloadedData: Data? = nil) {
         self.goldPriceClient = goldPriceClient
         self.silverPriceClient = silverPriceClient
         self.cryptoPriceClient = cryptoPriceClient
@@ -81,8 +98,27 @@ final class BudgetStore: ObservableObject {
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MyWallet", isDirectory: true)
-        self.fileURL = fileURL ?? base.appendingPathComponent("budget.json")
-        let existingFile = FileManager.default.fileExists(atPath: self.fileURL.path)
+        self.localBudgetURL = localBudgetURL ?? defaultBudgetURL ?? fileURL
+            ?? base.appendingPathComponent("budget.json")
+        self.localBackupDirectory = localBackupDirectory ?? fileURL?.deletingLastPathComponent() ?? base
+        var storageError: Error?
+        var selectedFolder = scopedFolder
+        if fileURL == nil && selectedFolder == nil {
+            do { selectedFolder = try ScopedBudgetFolder.remembered() }
+            catch { storageError = error }
+        }
+        self.scopedFolder = selectedFolder
+        self.storageBookmarkFailed = storageError != nil
+        self.fileURL = fileURL ?? selectedFolder?.url.appendingPathComponent("budget.json")
+            ?? defaultBudgetURL
+            ?? base.appendingPathComponent("budget.json")
+        if fileURL == nil && selectedFolder != nil && storageError == nil {
+            document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+            isLoading = true
+            selectedLoadTask = Task { await loadSelectedBudget() }
+            return
+        }
+        let existingFile = preloadedData != nil || FileManager.default.fileExists(atPath: self.fileURL.path)
         var importedGold = false
         var addedSilver = false
         var migratedAllocations = false
@@ -93,6 +129,8 @@ final class BudgetStore: ObservableObject {
         var originalDocument: BudgetDocument?
         var originalData: Data?
         do {
+            if let storageError { throw storageError }
+            if selectedFolder != nil && !existingFile { throw BudgetStorageError.missingBudget }
             let url: URL
             if existingFile {
                 url = self.fileURL
@@ -101,7 +139,7 @@ final class BudgetStore: ObservableObject {
             } else {
                 throw BudgetLoadError.missingSeed
             }
-            let sourceData = try Data(contentsOf: url)
+            let sourceData = try preloadedData ?? BudgetFileIO.read(url, coordinated: selectedFolder != nil && existingFile)
             originalData = existingFile ? sourceData : nil
             migratedStockQuantity = existingFile && sourceData.range(of: Data("\"quantityTenThousandthShares\"".utf8)) != nil
             var loaded = try JSONDecoder().decode(BudgetDocument.self, from: sourceData)
@@ -149,6 +187,10 @@ final class BudgetStore: ObservableObject {
             errorMessage = "Nie udało się otworzyć budżetu: \(error.localizedDescription)"
         }
         if importedGold || addedSilver || migratedAllocations || migratedStockCatalog || migratedStockQuantity || repairedNationalGridPenceQuote || importedInvestmentIncome {
+            if selectedFolder != nil {
+                migrationPending = true
+                return
+            }
             do {
                 for (needed, name) in [(importedGold, "budget-before-gold-import.json"),
                                        (addedSilver, "budget-before-silver-addition.json"),
@@ -169,33 +211,185 @@ final class BudgetStore: ObservableObject {
         }
     }
 
+    func useBudgetFolder(_ folderURL: URL, rememberSelection: Bool = true,
+                         didPrepareSelection: (() -> Void)? = nil) async throws {
+        guard !hasPendingSave && !isSaving && !isLoading else { throw BudgetStorageError.busyStore }
+        let folder = ScopedBudgetFolder(url: folderURL)
+        let target = folder.url.appendingPathComponent("budget.json")
+        if target.standardizedFileURL == fileURL.standardizedFileURL && !isLoadBlocked { return }
+        isLoading = true
+        defer { isLoading = false }
+        let currentURL = fileURL
+        let revision = documentRevision
+        let currentIsRemote = scopedFolder != nil
+        let currentDocument = try JSONEncoder().encode(document)
+        let backupDirectory = localBackupDirectory
+        let wasBlocked = isLoadBlocked
+        let selection = try await Task.detached { () -> (data: Data, created: Bool) in
+            guard FileManager.default.fileExists(atPath: folderURL.path) else {
+                throw BudgetStorageError.unavailableFolder
+            }
+            if FileManager.default.fileExists(atPath: target.path) {
+                return (try BudgetFileIO.read(target, coordinated: true), false)
+            }
+            guard !wasBlocked else { throw BudgetStorageError.busyStore }
+            let source = FileManager.default.fileExists(atPath: currentURL.path)
+                ? try BudgetFileIO.read(currentURL, coordinated: currentIsRemote)
+                : currentDocument
+            try BudgetFileIO.write(source, to: target, coordinated: true,
+                                   localBackupDirectory: backupDirectory) { existing in
+                guard existing == nil else { throw BudgetPersistenceError.changedOnDisk }
+            }
+            let observed = try BudgetFileIO.read(target, coordinated: true)
+            guard observed == source else { throw BudgetStorageError.staleCopy(target.path) }
+            return (source, true)
+        }.value
+        didPrepareSelection?()
+        if hasPendingSave || isSaving || documentRevision != revision ||
+            fileURL.standardizedFileURL != currentURL.standardizedFileURL {
+            if selection.created {
+                let expected = selection.data
+                let removed = (try? await Task.detached {
+                    try BudgetFileIO.removeIfMatches(target, expected: expected)
+                }.value) ?? false
+                if !removed { throw BudgetStorageError.staleCopy(target.path) }
+            }
+            throw BudgetStorageError.changedDuringSwitch
+        }
+        let data = selection.data
+        guard (try? JSONDecoder().decode(BudgetDocument.self, from: data)) != nil else {
+            throw BudgetStorageError.invalidBudget
+        }
+        let reloaded = BudgetStore(fileURL: target, goldPriceClient: goldPriceClient,
+            silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
+            stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
+            privateDataDirectory: privateDataDirectory, scopedFolder: folder,
+            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL,
+            preloadedData: data)
+        guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
+            throw BudgetStorageError.invalidBudget
+        }
+        if rememberSelection { try ScopedBudgetFolder.remember(folder.url) }
+        fileURL = target
+        scopedFolder = folder
+        adopt(reloaded)
+        isLoading = false
+        if reloaded.migrationPending { save() }
+    }
+
+    func useLocalBudget() throws {
+        guard !hasPendingSave && !isSaving && !isLoading else { throw BudgetStorageError.busyStore }
+        let local = localBudgetURL
+        guard FileManager.default.fileExists(atPath: local.path) else { throw BudgetStorageError.missingBudget }
+        let reloaded = BudgetStore(fileURL: local, goldPriceClient: goldPriceClient,
+            silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
+            stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
+            privateDataDirectory: privateDataDirectory, localBackupDirectory: localBackupDirectory,
+            localBudgetURL: localBudgetURL)
+        guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
+            throw BudgetStorageError.invalidBudget
+        }
+        ScopedBudgetFolder.forget()
+        fileURL = local
+        scopedFolder = nil
+        adopt(reloaded)
+    }
+
+    private func adopt(_ reloaded: BudgetStore) {
+        storageBookmarkFailed = false
+        document = reloaded.document
+        lastSavedDocument = reloaded.lastSavedDocument
+        lastSavedData = reloaded.lastSavedData
+        pendingDocument = nil
+        hasPendingSave = false
+        pendingRecoveryPath = nil
+        isLoadBlocked = false
+        errorMessage = reloaded.errorMessage
+    }
+
+    private func loadSelectedBudget() async {
+        guard let folder = scopedFolder else { return }
+        isLoading = true
+        let target = fileURL
+        let revision = documentRevision
+        do {
+            let data = try await Task.detached {
+                try BudgetFileIO.read(target, coordinated: true)
+            }.value
+            guard !hasPendingSave, !isSaving, documentRevision == revision else {
+                throw BudgetStorageError.changedDuringSwitch
+            }
+            let reloaded = BudgetStore(fileURL: target, goldPriceClient: goldPriceClient,
+                silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
+                stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
+                privateDataDirectory: privateDataDirectory, scopedFolder: folder,
+                localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL,
+                preloadedData: data)
+            guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
+                throw BudgetStorageError.invalidBudget
+            }
+            adopt(reloaded)
+            isLoading = false
+            if reloaded.migrationPending { save() }
+        } catch {
+            if !hasPendingSave {
+                isLoadBlocked = true
+                errorMessage = "Nie udało się otworzyć budżetu w wybranym folderze: \(error.localizedDescription)"
+            }
+        }
+        isLoading = false
+    }
+
     func save() {
         guard !isLoadBlocked else { return }
+        if isLoading {
+            pendingDocument = document
+            hasPendingSave = true
+            errorMessage = "Budżet zmienił się podczas przełączania folderu. Ponów zapis po zakończeniu operacji."
+            return
+        }
         guard pendingDocument == nil else {
             if let lastSavedDocument { document = lastSavedDocument }
             return
         }
+        if scopedFolder != nil {
+            document.pruneOwnershipAssignments()
+            let snapshot = document
+            let previous = remoteSaveTask
+            let target = fileURL
+            let backupDirectory = localBackupDirectory
+            remoteSaveCount += 1
+            isSaving = true
+            remoteSaveTask = Task { [weak self] in
+                await previous?.value
+                await self?.persistRemote(snapshot, target: target, backupDirectory: backupDirectory)
+            }
+            return
+        }
         do {
             document.pruneOwnershipAssignments()
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard scopedFolder == nil || FileManager.default.fileExists(atPath: fileURL.deletingLastPathComponent().path)
+            else { throw BudgetStorageError.unavailableFolder }
+            if scopedFolder == nil {
+                try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            }
             let data = try JSONEncoder().encode(document)
-            let currentData = FileManager.default.fileExists(atPath: fileURL.path)
-                ? try Data(contentsOf: fileURL) : nil
-            guard currentData == lastSavedData else {
-                if pendingRecoveryPath == nil {
-                    let recoveryURL = fileURL.deletingLastPathComponent().appendingPathComponent(
-                        "budget-conflict-\(UUID().uuidString).json")
-                    if (try? data.write(to: recoveryURL, options: .atomic)) != nil {
-                        pendingRecoveryPath = recoveryURL.path
+            try BudgetFileIO.write(data, to: fileURL, coordinated: scopedFolder != nil,
+                                   localBackupDirectory: localBackupDirectory) { [self] currentData in
+                guard currentData == lastSavedData else {
+                    if pendingRecoveryPath == nil {
+                        let recoveryDirectory = scopedFolder == nil ? fileURL.deletingLastPathComponent() :
+                            localBackupDirectory
+                        try? FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
+                        let recoveryURL = recoveryDirectory.appendingPathComponent(
+                            "budget-conflict-\(UUID().uuidString).json")
+                        if (try? data.write(to: recoveryURL, options: .atomic)) != nil {
+                            pendingRecoveryPath = recoveryURL.path
+                        }
                     }
+                    throw BudgetPersistenceError.changedOnDisk
                 }
-                throw BudgetPersistenceError.changedOnDisk
             }
-            if let previous = currentData {
-                let backupURL = fileURL.deletingLastPathComponent().appendingPathComponent("budget-previous.json")
-                try previous.write(to: backupURL, options: .atomic)
-            }
-            try data.write(to: fileURL, options: .atomic)
             lastSavedDocument = document
             lastSavedData = data
             hasPendingSave = false
@@ -207,6 +401,49 @@ final class BudgetStore: ObservableObject {
             if let lastSavedDocument { document = lastSavedDocument }
             errorMessage = "Nie udało się zapisać zmian: \(error.localizedDescription)"
         }
+    }
+
+    private func persistRemote(_ snapshot: BudgetDocument, target: URL,
+                               backupDirectory: URL) async {
+        defer {
+            remoteSaveCount -= 1
+            isSaving = remoteSaveCount > 0
+        }
+        guard !hasPendingSave else { return }
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            let expected = lastSavedData
+            try await Task.detached {
+                try BudgetFileIO.write(data, to: target, coordinated: true,
+                                       localBackupDirectory: backupDirectory) { currentData in
+                    guard currentData == expected else { throw BudgetPersistenceError.changedOnDisk }
+                }
+            }.value
+            lastSavedDocument = snapshot
+            lastSavedData = data
+            hasPendingSave = false
+            pendingRecoveryPath = nil
+            errorMessage = nil
+        } catch {
+            pendingDocument = document
+            hasPendingSave = true
+            if let lastSavedDocument { document = lastSavedDocument }
+            let recoveryURL = localBackupDirectory.appendingPathComponent(
+                "budget-conflict-\(UUID().uuidString).json")
+            if let pendingDocument, let recovery = try? JSONEncoder().encode(pendingDocument),
+               (try? recovery.write(to: recoveryURL, options: .atomic)) != nil {
+                pendingRecoveryPath = recoveryURL.path
+            }
+            errorMessage = "Nie udało się zapisać zmian: \(error.localizedDescription)"
+        }
+    }
+
+    func waitForRemoteSaves() async {
+        await remoteSaveTask?.value
+    }
+
+    func waitForSelectedBudgetLoad() async {
+        await selectedLoadTask?.value
     }
 
     func retryPendingSave() {
@@ -230,10 +467,15 @@ final class BudgetStore: ObservableObject {
     }
 
     private func reloadCurrentBudget() {
+        if scopedFolder != nil {
+            selectedLoadTask = Task { await loadSelectedBudget() }
+            return
+        }
         let reloaded = BudgetStore(fileURL: fileURL, goldPriceClient: goldPriceClient,
             silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
-            privateDataDirectory: privateDataDirectory)
+            privateDataDirectory: privateDataDirectory, scopedFolder: scopedFolder,
+            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             errorMessage = reloaded.errorMessage
             return
@@ -249,10 +491,28 @@ final class BudgetStore: ObservableObject {
 
     func retryLoad() {
         guard isLoadBlocked else { return }
+        if storageBookmarkFailed {
+            do {
+                guard let folder = try ScopedBudgetFolder.remembered() else {
+                    throw BudgetStorageError.unavailableFolder
+                }
+                scopedFolder = folder
+                fileURL = folder.url.appendingPathComponent("budget.json")
+                storageBookmarkFailed = false
+            } catch {
+                errorMessage = "Nie udało się otworzyć wybranego folderu: \(error.localizedDescription)"
+                return
+            }
+        }
+        if scopedFolder != nil {
+            selectedLoadTask = Task { await loadSelectedBudget() }
+            return
+        }
         let reloaded = BudgetStore(fileURL: fileURL, goldPriceClient: goldPriceClient,
             silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
-            privateDataDirectory: privateDataDirectory)
+            privateDataDirectory: privateDataDirectory, scopedFolder: scopedFolder,
+            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             errorMessage = reloaded.errorMessage
             return

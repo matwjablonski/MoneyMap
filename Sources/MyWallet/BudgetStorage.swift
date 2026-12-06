@@ -1,0 +1,118 @@
+import Foundation
+
+private enum StorageBookmark {
+    static let key = "MoneyMap.selectedBudgetFolderBookmark"
+}
+
+enum BudgetStorageError: LocalizedError {
+    case unavailableFolder
+    case missingBudget
+    case busyStore
+    case invalidBudget
+    case changedDuringSwitch
+    case staleCopy(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailableFolder: return "Nie można otworzyć wybranego folderu. Wskaż go ponownie."
+        case .missingBudget: return "W wybranym folderze nie ma pliku budget.json. Sprawdź iCloud Drive i ponów odczyt."
+        case .busyStore: return "Najpierw rozwiąż problem z bieżącym plikiem budżetu."
+        case .invalidBudget: return "Wybrany plik budget.json nie jest poprawnym budżetem."
+        case .changedDuringSwitch: return "Budżet zmienił się podczas przełączania. Pozostał w dotychczasowym miejscu; wybierz folder ponownie po zapisaniu zmian."
+        case .staleCopy(let path): return "Nie udało się usunąć niedokończonej kopii w \(path). Sprawdź plik przed ponownym wyborem folderu."
+        }
+    }
+}
+
+final class ScopedBudgetFolder {
+    let url: URL
+    private let didStartAccess: Bool
+
+    init(url: URL) {
+        self.url = url
+        didStartAccess = url.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if didStartAccess { url.stopAccessingSecurityScopedResource() }
+    }
+
+    static func remembered() throws -> ScopedBudgetFolder? {
+        guard let data = UserDefaults.standard.data(forKey: StorageBookmark.key) else { return nil }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [.withSecurityScope],
+                          relativeTo: nil, bookmarkDataIsStale: &stale)
+        if stale { try remember(url) }
+        return ScopedBudgetFolder(url: url)
+    }
+
+    static func remember(_ url: URL) throws {
+        let data = try url.bookmarkData(options: [.withSecurityScope],
+                                        includingResourceValuesForKeys: nil, relativeTo: nil)
+        UserDefaults.standard.set(data, forKey: StorageBookmark.key)
+    }
+
+    static func forget() {
+        UserDefaults.standard.removeObject(forKey: StorageBookmark.key)
+    }
+}
+
+enum BudgetFileIO {
+    static func removeIfMatches(_ url: URL, expected: Data) throws -> Bool {
+        var coordinationError: NSError?
+        var operationError: Error?
+        var removed = false
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting,
+                                       error: &coordinationError) { writableURL in
+            do {
+                guard FileManager.default.fileExists(atPath: writableURL.path),
+                      try Data(contentsOf: writableURL) == expected else { return }
+                try FileManager.default.removeItem(at: writableURL)
+                removed = true
+            } catch { operationError = error }
+        }
+        if let coordinationError { throw coordinationError }
+        if let operationError { throw operationError }
+        return removed
+    }
+
+    static func read(_ url: URL, coordinated: Bool) throws -> Data {
+        guard coordinated else { return try Data(contentsOf: url) }
+        var coordinationError: NSError?
+        var result: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readableURL in
+            result = Result { try Data(contentsOf: readableURL) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw BudgetStorageError.unavailableFolder }
+        return try result.get()
+    }
+
+    static func write(_ data: Data, to url: URL, coordinated: Bool,
+                      localBackupDirectory: URL,
+                      validateCurrent: @escaping (Data?) throws -> Void) throws {
+        let operation: (URL) throws -> Void = { writableURL in
+            let existing = FileManager.default.fileExists(atPath: writableURL.path)
+                ? try Data(contentsOf: writableURL) : nil
+            try validateCurrent(existing)
+            if let existing {
+                let backup = coordinated
+                    ? localBackupDirectory.appendingPathComponent("budget-icloud-previous.json")
+                    : writableURL.deletingLastPathComponent().appendingPathComponent("budget-previous.json")
+                try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try existing.write(to: backup, options: .atomic)
+            }
+            try data.write(to: writableURL, options: .atomic)
+        }
+        guard coordinated else { try operation(url); return }
+        var coordinationError: NSError?
+        var operationError: Error?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing,
+                                       error: &coordinationError) { writableURL in
+            do { try operation(writableURL) } catch { operationError = error }
+        }
+        if let coordinationError { throw coordinationError }
+        if let operationError { throw operationError }
+    }
+}

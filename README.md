@@ -15,10 +15,14 @@ Run the public test suite with `./scripts/test.sh`.
 
 The repository contains only an empty public `seed.json` and brand graphics. Financial records, historical import files, local builds, and app bundles are excluded from Git. The build script checks that no non-seed JSON enters the app bundle. Keep a backup of your local budget before changing or migrating its format.
 
+## iCloud Drive folder
+
+In **Ustawienia → Miejsce przechowywania danych**, choose a folder in iCloud Drive. Money Map stores `budget.json` there and remembers the folder on this Mac. If the folder has no budget file, the app copies the current budget into it; it never deletes the local original. If the folder already has a budget, the app opens that file and leaves the local one unchanged. On another Mac, choose the same folder to open its budget. If the selected folder is unavailable on launch, the app blocks editing until it can read that file or you select another folder. Switching back to local data is available in settings.
+
 ## Repository contents
 
 - `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
 - `Tests/MyWalletTests/`: tests using synthetic examples.
 - `docs/`: earlier product and web-platform blueprints. They describe proposed future work, not the current SwiftUI architecture.
 
-The app has no user accounts or cloud synchronization. Market quotes use external public APIs when requested; financial records remain local.
+The app has no user accounts or built-in cloud service. When a folder in iCloud Drive is selected, macOS synchronizes its files through the user's iCloud account. Market quotes use external public APIs when requested.
