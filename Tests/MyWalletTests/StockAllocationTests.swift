@@ -1,0 +1,101 @@
+import Foundation
+import Testing
+@testable import MyWallet
+
+@Test func stockAllocationUsesOnlyOwnedPricedSharesOnSelectedAccount() {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    let instruments: [(String, String?, StockSector?, Int)] = [
+        ("TECH-US", "US", .technology, 1_000_000),
+        ("TECH-PL", "PL", .technology, 1_000_000),
+        ("FIN-US", "US", .finance, 1_000_000),
+        ("UNKNOWN", nil, nil, 1_000_000),
+        ("NO-QUOTE", "US", .technology, 0)
+    ]
+    for (symbol, country, sector, price) in instruments {
+        let added = document.upsertStockInstrument(StockInstrument(
+            id: symbol, symbol: symbol, name: symbol, pricePerShareTenThousandthPLN: price,
+            countryCode: country, sector: sector))
+        #expect(added)
+        let bought = document.upsertStockTrade(StockTrade(
+            id: "\(symbol)-ike", date: "2026-01-01", kind: .buy,
+            quantityHundredMillionthShares: 100_000_000, amountCents: 10_000),
+            instrumentID: symbol, account: .ike)
+        #expect(bought)
+    }
+    let brokerageBought = document.upsertStockTrade(StockTrade(
+        id: "TECH-US-brokerage", date: "2026-01-01", kind: .buy,
+        quantityHundredMillionthShares: 200_000_000, amountCents: 20_000),
+        instrumentID: "TECH-US", account: .brokerage)
+    #expect(brokerageBought)
+
+    let ike = StockAllocationSnapshot(document: document, account: .ike)
+    #expect(ike.ownedPositionCount == 5)
+    #expect(ike.totalValueCents == 40_000)
+    #expect(ike.sectorSlices.reduce(0) { $0 + $1.valueCents } == ike.totalValueCents)
+    #expect(ike.countrySlices.reduce(0) { $0 + $1.valueCents } == ike.totalValueCents)
+    #expect(ike.sectorSlices.first(where: { $0.id == StockSector.technology.rawValue })?.valueCents == 20_000)
+    #expect(ike.sectorSlices.first(where: { $0.id == StockSector.technology.rawValue })?.companyCount == 3)
+    #expect(ike.sectorSlices.first(where: { $0.id == StockSector.finance.rawValue })?.valueCents == 10_000)
+    #expect(ike.sectorSlices.first(where: { $0.id == StockAllocationSnapshot.missingClassification })?.valueCents == 10_000)
+    #expect(ike.countrySlices.first(where: { $0.id == "US" })?.valueCents == 20_000)
+    #expect(ike.countrySlices.first(where: { $0.id == "US" })?.companyCount == 3)
+    #expect(ike.countrySlices.first(where: { $0.id == "PL" })?.valueCents == 10_000)
+    #expect(ike.excludedSymbols == ["NO-QUOTE"])
+
+    let brokerage = StockAllocationSnapshot(document: document, account: .brokerage)
+    #expect(brokerage.totalValueCents == 20_000)
+    #expect(brokerage.sectorSlices.count == 1 && brokerage.countrySlices.count == 1)
+    #expect(brokerage.sectorSlices[0].companyCount == 1)
+    let ikze = StockAllocationSnapshot(document: document, account: .ikze)
+    #expect(ikze.ownedPositionCount == 0 && ikze.totalValueCents == 0)
+}
+
+@Test func stockTargetsAreIndependentByAccountAndDimensionAndPersist() throws {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    #expect(document.stockTargets(account: .ike, dimension: .sector).reduce(0) { $0 + $1.basisPoints } == 10_000)
+    #expect(document.stockTargets(account: .ike, dimension: .sector).first(where: {
+        $0.id == StockSector.technology.rawValue
+    })?.basisPoints == 1_800)
+    #expect(document.stockTargets(account: .brokerage, dimension: .sector).isEmpty)
+    #expect(document.stockTargets(account: .ikze, dimension: .sector).isEmpty)
+    let ikeSectors = document.setStockTargets([
+        StockAllocationTarget(id: StockSector.technology.rawValue, basisPoints: 6_000),
+        StockAllocationTarget(id: StockSector.finance.rawValue, basisPoints: 4_000)
+    ], account: .ike, dimension: .sector)
+    let brokerageSectors = document.setStockTargets([
+        StockAllocationTarget(id: StockSector.technology.rawValue, basisPoints: 10_000)
+    ], account: .brokerage, dimension: .sector)
+    let ikeCountries = document.setStockTargets([
+        StockAllocationTarget(id: "PL", basisPoints: 5_000),
+        StockAllocationTarget(id: "US", basisPoints: 5_000)
+    ], account: .ike, dimension: .country)
+    let invalid = document.setStockTargets([
+        StockAllocationTarget(id: "PL", basisPoints: 9_999)
+    ], account: .ike, dimension: .country)
+    #expect(ikeSectors && brokerageSectors && ikeCountries && !invalid)
+    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    #expect(restored.stockTargets(account: .ike, dimension: .sector).count == 2)
+    #expect(restored.stockTargets(account: .brokerage, dimension: .sector).count == 1)
+    #expect(restored.stockTargets(account: .ikze, dimension: .sector).isEmpty)
+    #expect(restored.stockTargets(account: .ike, dimension: .country).count == 2)
+}
+
+@Test func clearingInitialIKESectorTargetsDoesNotRestoreDefaults() throws {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    let cleared = document.setStockTargets([], account: .ike, dimension: .sector)
+    #expect(cleared)
+    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    #expect(restored.stockTargets(account: .ike, dimension: .sector).isEmpty)
+}
+
+@Test func stockTargetArrowsFollowDisplayedOneDecimalPercent() {
+    #expect(StockTargetStatus.compare(valueCents: 1_890, totalCents: 10_000,
+                                      targetBasisPoints: 1_800) == .above)
+    #expect(StockTargetStatus.compare(valueCents: 1_330, totalCents: 10_000,
+                                      targetBasisPoints: 1_500) == .below)
+    #expect(StockTargetStatus.compare(valueCents: 904, totalCents: 10_000,
+                                      targetBasisPoints: 900) == .onTarget)
+    #expect(StockTargetStatus.actualTenthsPercent(valueCents: 904, totalCents: 10_000) == 90)
+    #expect(StockTargetStatus.compare(valueCents: 0, totalCents: 0,
+                                      targetBasisPoints: 300) == .below)
+}

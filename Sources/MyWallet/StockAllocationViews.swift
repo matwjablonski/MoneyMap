@@ -1,0 +1,329 @@
+import Charts
+import SwiftUI
+
+private extension StockTargetStatus {
+    var symbol: String {
+        switch self {
+        case .above: return "arrow.up"
+        case .below: return "arrow.down"
+        case .onTarget: return "arrow.right"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .above: return "Powyżej celu"
+        case .below: return "Poniżej celu"
+        case .onTarget: return "Zgodnie z celem"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .above: return .orange
+        case .below: return .blue
+        case .onTarget: return .green
+        }
+    }
+}
+
+struct StockAllocationView: View {
+    @EnvironmentObject private var store: BudgetStore
+    let document: BudgetDocument
+    let account: StockAccount
+    @State private var editedDimension: StockAllocationDimension?
+
+    private typealias Dimension = StockAllocationDimension
+    private let countryCodes = Locale.Region.isoRegions.map(\.identifier).sorted()
+
+    private var snapshot: StockAllocationSnapshot {
+        StockAllocationSnapshot(document: document, account: account)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Podział akcji · \(account.title)").font(.title3.bold())
+            if snapshot.ownedPositionCount == 0 {
+                Text("Na tym rachunku nie ma jeszcze posiadanych akcji.")
+                    .foregroundStyle(.secondary)
+            }
+            allocationPanel("Według sektorów", slices: snapshot.sectorSlices,
+                            dimension: .sector, label: sectorLabel)
+            allocationPanel("Według krajów", slices: snapshot.countrySlices,
+                            dimension: .country, label: countryLabel)
+            if !snapshot.excludedSymbols.isEmpty {
+                Label("Bez wyceny na wykresach: \(snapshot.excludedSymbols.joined(separator: ", ")). Spółki są uwzględnione w liczbie posiadanych spółek.",
+                      systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
+        .sheet(item: $editedDimension) { dimension in
+            StockTargetEditor(account: account, dimension: dimension,
+                              current: store.document.stockTargets(account: account, dimension: dimension),
+                              presentCountries: snapshot.countrySlices.map(\.id).filter {
+                                  $0 != StockAllocationSnapshot.missingClassification
+                              }) { targets in
+                if store.document.setStockTargets(targets, account: account, dimension: dimension) {
+                    store.save()
+                } else {
+                    store.errorMessage = "Cele muszą sumować się do 100% i mieć poprawne kategorie."
+                }
+            }
+        }
+    }
+
+    private func allocationPanel(_ title: String, slices: [StockAllocationSlice],
+                                 dimension: Dimension,
+                                 label: @escaping (String) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button("Edytuj cele") { editedDimension = dimension }
+                    .accessibilityLabel("Edytuj cele \(dimension == .sector ? "sektorowe" : "krajowe") dla \(account.title)")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 22) {
+                    chart(slices.filter { $0.valueCents > 0 }, dimension: dimension).frame(width: 210, height: 210)
+                    legend(slices, dimension: dimension, label: label)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    chart(slices.filter { $0.valueCents > 0 }, dimension: dimension).frame(width: 210, height: 210)
+                    legend(slices, dimension: dimension, label: label)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func chart(_ slices: [StockAllocationSlice], dimension: Dimension) -> some View {
+        if slices.isEmpty {
+            return AnyView(ContentUnavailableView("Brak wyceny", systemImage: "chart.pie",
+                description: Text("Uzupełnij kursy, aby zobaczyć wykres.")))
+        }
+        return AnyView(Chart {
+            ForEach(slices) { slice in
+                SectorMark(angle: .value("Wartość w PLN", slice.valueCents),
+                           innerRadius: .ratio(0.58), angularInset: 1)
+                    .foregroundStyle(color(for: slice.id, dimension: dimension))
+            }
+        }
+        .chartLegend(.hidden)
+        .overlay {
+            VStack(spacing: 2) {
+                Text("Wartość").font(.caption).foregroundStyle(.secondary)
+                Text(Money.format(snapshot.totalValueCents))
+                    .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(width: 130)
+        }
+        .accessibilityHidden(true))
+    }
+
+    private func legend(_ slices: [StockAllocationSlice], dimension: Dimension,
+                        label: @escaping (String) -> String) -> some View {
+        let targets = Dictionary(uniqueKeysWithValues: document.stockTargets(account: account,
+                                            dimension: dimension).map { ($0.id, $0.basisPoints) })
+        let ids: [String] = dimension == .sector
+            ? StockSector.allCases.map(\.rawValue) + (slices.contains { $0.id == StockAllocationSnapshot.missingClassification }
+                                                ? [StockAllocationSnapshot.missingClassification] : [])
+            : Array(Set(slices.map(\.id)).union(targets.keys)).sorted { label($0) < label($1) }
+        let byID = Dictionary(uniqueKeysWithValues: slices.map { ($0.id, $0) })
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Kategoria").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Aktualnie").frame(width: 72, alignment: .trailing)
+                Text("Cel").frame(width: 90, alignment: .trailing)
+                Text("Spółki").frame(width: 48, alignment: .trailing)
+                Text("Wartość").frame(width: 100, alignment: .trailing)
+            }
+            .font(.caption.bold()).foregroundStyle(.secondary)
+            ForEach(ids, id: \.self) { id in
+                let slice = byID[id]
+                let value = slice?.valueCents ?? 0
+                let actualTenths = StockTargetStatus.actualTenthsPercent(
+                    valueCents: value, totalCents: snapshot.totalValueCents)
+                let share = Double(actualTenths) / 1_000
+                let status = targets[id].map {
+                    StockTargetStatus.compare(valueCents: value,
+                        totalCents: snapshot.totalValueCents, targetBasisPoints: $0)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(color(for: id, dimension: dimension))
+                        .frame(width: 10, height: 10)
+                    Text(label(id)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(share.formatted(.percent.precision(.fractionLength(1))))
+                        .foregroundStyle(.secondary).monospacedDigit().frame(width: 72, alignment: .trailing)
+                    HStack(spacing: 4) {
+                        Text(targets[id].map { StockTargetEditor.format($0) + "%" } ?? "—")
+                            .monospacedDigit()
+                        if let status {
+                            Image(systemName: status.symbol)
+                                .foregroundStyle(status.color)
+                                .help(status.title)
+                        }
+                    }
+                    .frame(width: 90, alignment: .trailing)
+                    Text("\(slice?.companyCount ?? 0)")
+                        .monospacedDigit().frame(width: 48, alignment: .trailing)
+                    Text(Money.format(value))
+                        .monospacedDigit().frame(width: 100, alignment: .trailing)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(label(id)), aktualnie \(share.formatted(.percent.precision(.fractionLength(1)))), cel \(targets[id].map { StockTargetEditor.format($0) + "%" } ?? "nieustawiony"), \(status?.title ?? "bez oceny"), spółki \(slice?.companyCount ?? 0), wartość \(Money.format(value))")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sectorLabel(_ id: String) -> String {
+        StockSector(rawValue: id)?.title ?? "Nieuzupełniony sektor"
+    }
+
+    private func countryLabel(_ id: String) -> String {
+        guard id != StockAllocationSnapshot.missingClassification else {
+            return "Nieuzupełniony kraj"
+        }
+        return Locale(identifier: "pl_PL").localizedString(forRegionCode: id) ?? id
+    }
+
+    private func color(for id: String, dimension: Dimension) -> Color {
+        guard id != StockAllocationSnapshot.missingClassification else { return .gray }
+        switch dimension {
+        case .sector:
+            let index = StockSector.allCases.firstIndex { $0.rawValue == id } ?? 0
+            return Color(hue: Double(index) / Double(StockSector.allCases.count),
+                         saturation: 0.72, brightness: 0.82)
+        case .country:
+            let index = countryCodes.firstIndex(of: id) ?? 0
+            return Color(hue: Double((index * 97) % 251) / 251,
+                         saturation: 0.72, brightness: 0.82)
+        }
+    }
+}
+
+private struct StockTargetEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let account: StockAccount
+    let dimension: StockAllocationDimension
+    let presentCountries: [String]
+    let onSave: ([StockAllocationTarget]) -> Void
+    @State private var values: [String: String]
+    @State private var addedCountries: Set<String>
+    @State private var selectedCountry = "PL"
+
+    private let countryCodes = Locale.Region.isoRegions.map(\.identifier).sorted()
+
+    init(account: StockAccount, dimension: StockAllocationDimension,
+         current: [StockAllocationTarget], presentCountries: [String],
+         onSave: @escaping ([StockAllocationTarget]) -> Void) {
+        self.account = account
+        self.dimension = dimension
+        self.presentCountries = presentCountries
+        self.onSave = onSave
+        _values = State(initialValue: Dictionary(uniqueKeysWithValues: current.map {
+            ($0.id, Self.format($0.basisPoints))
+        }))
+        _addedCountries = State(initialValue: Set(current.map(\.id)))
+    }
+
+    static func format(_ basisPoints: Int) -> String {
+        String(format: "%d,%02d", basisPoints / 100, basisPoints % 100)
+    }
+
+    private static func parse(_ raw: String) -> Int? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return 0 }
+        let parts = text.replacingOccurrences(of: ".", with: ",")
+            .split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let whole = Int(parts[0]), (0...100).contains(whole) else { return nil }
+        let fractionText = parts.count == 2 ? String(parts[1]) : ""
+        guard fractionText.count <= 2, fractionText.allSatisfy(\.isNumber),
+              let fraction = Int(fractionText.padding(toLength: 2, withPad: "0", startingAt: 0))
+        else { return nil }
+        let result = whole * 100 + fraction
+        return result <= 10_000 ? result : nil
+    }
+
+    private var ids: [String] {
+        if dimension == .sector { return StockSector.allCases.map(\.rawValue) }
+        return Array(Set(presentCountries).union(addedCountries)).sorted { label($0) < label($1) }
+    }
+
+    private var parsedTargets: [StockAllocationTarget]? {
+        var result: [StockAllocationTarget] = []
+        for id in ids {
+            guard let amount = Self.parse(values[id] ?? "") else { return nil }
+            if amount > 0 { result.append(StockAllocationTarget(id: id, basisPoints: amount)) }
+        }
+        return result
+    }
+
+    private func label(_ id: String) -> String {
+        if dimension == .sector { return StockSector(rawValue: id)?.title ?? id }
+        return Locale(identifier: "pl_PL").localizedString(forRegionCode: id) ?? id
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Cele \(dimension == .sector ? "sektorowe" : "krajowe") · \(account.title)")
+                .font(.title2.bold())
+            Text("Wpisz docelowe udziały. Suma zapisanych celów musi wynosić 100%.")
+                .foregroundStyle(.secondary)
+            if dimension == .country {
+                HStack {
+                    Picker("Dodaj kraj", selection: $selectedCountry) {
+                        ForEach(countryCodes, id: \.self) { code in
+                            Text(label(code)).tag(code)
+                        }
+                    }
+                    Button("Dodaj") { addedCountries.insert(selectedCountry) }
+                        .disabled(ids.contains(selectedCountry))
+                }
+            }
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(ids, id: \.self) { id in
+                        HStack {
+                            Text(label(id)).frame(maxWidth: .infinity, alignment: .leading)
+                            TextField("0,00", text: Binding(
+                                get: { values[id] ?? "" },
+                                set: { values[id] = $0 }
+                            ))
+                            .accessibilityLabel("Cel procentowy: \(label(id))")
+                            .frame(width: 90)
+                            .multilineTextAlignment(.trailing)
+                            Text("%")
+                        }
+                    }
+                }
+            }
+            if let parsedTargets {
+                let total = parsedTargets.reduce(0) { $0 + $1.basisPoints }
+                Text("Suma celów: \(Self.format(total))%")
+                    .foregroundStyle(total == 10_000 ? .green : .orange)
+            } else {
+                Text("Nieprawidłowy procent").foregroundStyle(.red)
+            }
+            HStack {
+                Button("Usuń cele") { onSave([]); dismiss() }
+                Spacer()
+                Button("Anuluj") { dismiss() }
+                Button("Zapisz") {
+                    guard let parsedTargets else { return }
+                    onSave(parsedTargets)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(parsedTargets?.reduce(0, { $0 + $1.basisPoints }) != 10_000)
+            }
+        }
+        .padding(24)
+        .frame(width: 560, height: 650)
+    }
+}

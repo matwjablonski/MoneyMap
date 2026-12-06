@@ -1,0 +1,9 @@
+.build/
+dist/
+.DS_Store
+.env*
+Sources/MyWallet/PrivateResources/
+data/
+backups/
+budget.json
+budget-*.json

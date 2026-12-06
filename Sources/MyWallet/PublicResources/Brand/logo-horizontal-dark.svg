@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 230" role="img" aria-labelledby="title desc">
+  <title id="title">Money Map — logo na ciemne tło</title>
+  <desc id="desc">Ikona mapy z turkusową trasą oraz jasny napis Money Map.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1A4650"/>
+      <stop offset="1" stop-color="#102B38"/>
+    </linearGradient>
+    <linearGradient id="route" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#66E2CB"/>
+      <stop offset="1" stop-color="#B4F1D7"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 5) scale(.215)">
+    <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#tile)"/>
+    <path d="M232 294 408 246 604 294 792 246v480l-188 48-196-48-176 48Z" fill="#E7FCF5" fill-opacity=".075" stroke="#D8F7EE" stroke-opacity=".26" stroke-width="24" stroke-linejoin="round"/>
+    <path d="M408 246v480M604 294v480" fill="none" stroke="#D8F7EE" stroke-opacity=".18" stroke-width="18" stroke-linecap="round"/>
+    <path d="M284 660c94-108 154-118 220-74 70 48 116 38 172-92 32-76 50-124 78-150" fill="none" stroke="url(#route)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="284" cy="660" r="21" fill="#103541"/>
+    <circle cx="754" cy="344" r="58" fill="#B4F1D7"/>
+    <circle cx="754" cy="344" r="25" fill="#143B46"/>
+  </g>
+  <text x="254" y="153" fill="#F2F9F6" font-family="Avenir Next, Helvetica Neue, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-4">Money</text>
+  <text x="655" y="153" fill="#8DE5D2" font-family="Avenir Next, Helvetica Neue, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-4">Map</text>
+</svg>
