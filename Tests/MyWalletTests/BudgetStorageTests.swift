@@ -74,6 +74,38 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     await store.waitForRemoteSaves()
     #expect(store.hasPendingSave)
     #expect(try Data(contentsOf: remote) == external)
+    store.discardPendingSave()
+    await store.waitForSelectedBudgetLoad()
+    await store.waitForRemoteSaves()
+    #expect(!store.hasPendingSave)
+    #expect(!store.isLoadBlocked)
+    #expect(store.document.reserve["2026-12"] == 400)
+}
+
+@Test @MainActor func formattingOnlyChangeInSelectedBudgetDoesNotBlockSave() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = root.appendingPathComponent("local/budget.json")
+    let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+    try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    try JSONEncoder().encode(storageSample(reserve: 100)).write(to: local)
+    let store = BudgetStore(fileURL: local)
+    try await store.useBudgetFolder(cloud, rememberSelection: false)
+    let remote = cloud.appendingPathComponent("budget.json")
+    let before = try Data(contentsOf: remote)
+    let object = try JSONSerialization.jsonObject(with: before)
+    let formatted = try JSONSerialization.data(withJSONObject: object,
+                                               options: [.prettyPrinted, .sortedKeys])
+    #expect(before != formatted)
+    try formatted.write(to: remote, options: .atomic)
+
+    store.document.reserve["2026-12"] = 200
+    store.save()
+    await store.waitForRemoteSaves()
+    #expect(!store.hasPendingSave)
+    #expect(try JSONDecoder().decode(BudgetDocument.self, from: Data(contentsOf: remote)).reserve["2026-12"] == 200)
+    #expect(try Data(contentsOf: local) != Data(contentsOf: remote))
 }
 
 @Test @MainActor func folderSwitchDiscardsItsStaleCopyWhenBudgetChangesMidway() async throws {

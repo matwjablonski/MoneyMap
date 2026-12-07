@@ -307,7 +307,7 @@ final class BudgetStore: ObservableObject {
         errorMessage = reloaded.errorMessage
     }
 
-    private func loadSelectedBudget() async {
+    private func loadSelectedBudget(discardPendingSave: Bool = false) async {
         guard let folder = scopedFolder else { return }
         isLoading = true
         let target = fileURL
@@ -316,7 +316,8 @@ final class BudgetStore: ObservableObject {
             let data = try await Task.detached {
                 try BudgetFileIO.read(target, coordinated: true)
             }.value
-            guard !hasPendingSave, !isSaving, documentRevision == revision else {
+            guard (discardPendingSave || !hasPendingSave), !isSaving,
+                  documentRevision == revision else {
                 throw BudgetStorageError.changedDuringSwitch
             }
             let reloaded = BudgetStore(fileURL: target, goldPriceClient: goldPriceClient,
@@ -334,8 +335,8 @@ final class BudgetStore: ObservableObject {
         } catch {
             if !hasPendingSave {
                 isLoadBlocked = true
-                errorMessage = "Nie udało się otworzyć budżetu w wybranym folderze: \(error.localizedDescription)"
             }
+            errorMessage = "Nie udało się otworzyć budżetu w wybranym folderze: \(error.localizedDescription)"
         }
         isLoading = false
     }
@@ -376,7 +377,7 @@ final class BudgetStore: ObservableObject {
             let data = try JSONEncoder().encode(document)
             try BudgetFileIO.write(data, to: fileURL, coordinated: scopedFolder != nil,
                                    localBackupDirectory: localBackupDirectory) { [self] currentData in
-                guard currentData == lastSavedData else {
+                guard BudgetFileIO.sameContents(currentData, lastSavedData) else {
                     if pendingRecoveryPath == nil {
                         let recoveryDirectory = scopedFolder == nil ? fileURL.deletingLastPathComponent() :
                             localBackupDirectory
@@ -416,7 +417,9 @@ final class BudgetStore: ObservableObject {
             try await Task.detached {
                 try BudgetFileIO.write(data, to: target, coordinated: true,
                                        localBackupDirectory: backupDirectory) { currentData in
-                    guard currentData == expected else { throw BudgetPersistenceError.changedOnDisk }
+                    guard BudgetFileIO.sameContents(currentData, expected) else {
+                        throw BudgetPersistenceError.changedOnDisk
+                    }
                 }
             }.value
             lastSavedDocument = snapshot
@@ -468,7 +471,7 @@ final class BudgetStore: ObservableObject {
 
     private func reloadCurrentBudget() {
         if scopedFolder != nil {
-            selectedLoadTask = Task { await loadSelectedBudget() }
+            selectedLoadTask = Task { await loadSelectedBudget(discardPendingSave: true) }
             return
         }
         let reloaded = BudgetStore(fileURL: fileURL, goldPriceClient: goldPriceClient,

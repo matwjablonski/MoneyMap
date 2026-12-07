@@ -58,6 +58,20 @@ final class ScopedBudgetFolder {
 }
 
 enum BudgetFileIO {
+    static func sameContents(_ first: Data?, _ second: Data?) -> Bool {
+        if first == second { return true }
+        guard let first, let second,
+              let firstJSON = try? JSONSerialization.jsonObject(with: first, options: .fragmentsAllowed),
+              let secondJSON = try? JSONSerialization.jsonObject(with: second, options: .fragmentsAllowed),
+              let canonicalFirst = try? JSONSerialization.data(withJSONObject: firstJSON,
+                                                               options: [.sortedKeys, .fragmentsAllowed]),
+              let canonicalSecond = try? JSONSerialization.data(withJSONObject: secondJSON,
+                                                                options: [.sortedKeys, .fragmentsAllowed]) else {
+            return false
+        }
+        return canonicalFirst == canonicalSecond
+    }
+
     static func removeIfMatches(_ url: URL, expected: Data) throws -> Bool {
         var coordinationError: NSError?
         var operationError: Error?

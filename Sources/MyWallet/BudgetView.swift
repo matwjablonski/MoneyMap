@@ -191,7 +191,10 @@ struct BudgetView: View {
                 } message: {
                     Text("Przychód „\(incomePendingDeletion?.entry.name ?? "")” zostanie usunięty tylko z miesiąca \(incomePendingDeletion?.month ?? "").")
                 }
-                .alert("Błąd", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
+                .alert("Błąd", isPresented: Binding(
+                    get: { store.errorMessage != nil && !store.hasPendingSave && !store.isLoadBlocked },
+                    set: { if !$0 && !store.hasPendingSave && !store.isLoadBlocked { store.errorMessage = nil } }
+                )) {
                     Button("OK") { store.errorMessage = nil }
                 } message: { Text(store.errorMessage ?? "") }
             }
