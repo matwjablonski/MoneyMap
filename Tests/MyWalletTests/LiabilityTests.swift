@@ -317,3 +317,27 @@ private func sampleLiability() -> HouseholdLiability {
     #expect(liability.installmentsByDueDate[0].partsByDueDate.map(\.id) == ["b", "a"])
     #expect(liability.installments.map(\.id) == ["later", "r1", "same"])
 }
+
+@Test func installmentsGroupByYearOfEarliestDueDateAndReportFullyPaidYears() {
+    func installment(_ id: String, _ parts: [(String, Bool)]) -> LiabilityInstallment {
+        LiabilityInstallment(id: id, name: id, plannedAmountCents: 100 * parts.count,
+            parts: parts.enumerated().map { index, part in
+                LiabilityPaymentPart(id: "\(id)-\(index)", name: "Część", dueDate: part.0,
+                    amountCents: 100, balanceReductionCents: 100, isPaid: part.1)
+            })
+    }
+    let liability = HouseholdLiability(id: "debt", name: "Dług", openingBalanceCents: 1_000, installments: [
+        installment("next", [("2027-01-10", false)]),
+        installment("split", [("2027-01-05", true), ("2026-12-20", true)]),
+        installment("old", [("2025-03-10", true)]),
+        installment("open", [("2026-02-10", true), ("2026-03-10", false)])
+    ])
+
+    let years = liability.installmentsByYear
+
+    #expect(years.map(\.year) == ["2025", "2026", "2027"])
+    #expect(years.map { $0.installments.map(\.id) } == [["old"], ["open", "split"], ["next"]])
+    #expect(years.map(\.paidCount) == [1, 1, 0])
+    #expect(years.map(\.isPaid) == [true, false, false])
+    #expect(years.map(\.plannedCents) == [100, 400, 100])
+}

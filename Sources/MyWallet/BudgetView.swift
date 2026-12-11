@@ -74,6 +74,7 @@ struct BudgetView: View {
     @State private var editedEntry: BudgetEntry?
     @State private var editedIncome: IncomeEntry?
     @State private var selectedLiabilityID = ""
+    @State private var liabilityTab: LiabilityTab = .progress
     @State private var entryPendingDeletion: PendingEntryDeletion?
     @State private var incomePendingDeletion: PendingIncomeDeletion?
     @State private var editingReserve = false
@@ -125,7 +126,7 @@ struct BudgetView: View {
                                 case .expenses: expenses
                                 case .income: incomes
                                 case .loans: LoanWorkspaceView(month: selectedMonth)
-                                case .liabilities: LiabilityWorkspaceView(selectedID: $selectedLiabilityID)
+                                case .liabilities: LiabilityWorkspaceView(selectedID: $selectedLiabilityID, tab: $liabilityTab)
                                 case .insurance: InsuranceWorkspaceView()
                                 case .investments: InvestmentWorkspaceView()
                                 case .investmentIncome: InvestmentIncomeWorkspaceView()
@@ -401,6 +402,7 @@ struct BudgetView: View {
                             Button {
                                 if let liabilityID = entry.plannedLiabilityID {
                                     selectedLiabilityID = liabilityID
+                                    liabilityTab = .plan
                                     section = .liabilities
                                 }
                                 else { editedEntry = entry }

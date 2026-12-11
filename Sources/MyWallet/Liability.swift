@@ -18,6 +18,7 @@ struct LiabilityInstallment: Identifiable, Codable, Equatable {
     var parts: [LiabilityPaymentPart]
 
     var paidCents: Int { parts.filter(\.isPaid).reduce(0) { $0 + $1.amountCents } }
+    var year: String { String((parts.map(\.dueDate).min() ?? "").prefix(4)) }
     var partsByDueDate: [LiabilityPaymentPart] {
         parts.enumerated().sorted { left, right in
             left.element.dueDate == right.element.dueDate
@@ -42,6 +43,16 @@ enum LiabilityRepeatUnit: String, CaseIterable, Identifiable {
     }
 }
 
+struct LiabilityInstallmentYear: Identifiable, Equatable {
+    var year: String
+    var installments: [LiabilityInstallment]
+
+    var id: String { year }
+    var paidCount: Int { installments.filter { $0.parts.allSatisfy(\.isPaid) }.count }
+    var isPaid: Bool { paidCount == installments.count }
+    var plannedCents: Int { installments.reduce(0) { $0 + $1.plannedAmountCents } }
+}
+
 struct HouseholdLiability: Identifiable, Codable, Equatable {
     var id: String
     var name: String
@@ -62,6 +73,16 @@ struct HouseholdLiability: Identifiable, Codable, Equatable {
             let rightDate = right.element.parts.map(\.dueDate).min() ?? ""
             return leftDate == rightDate ? left.offset < right.offset : leftDate < rightDate
         }.map(\.element)
+    }
+
+    var installmentsByYear: [LiabilityInstallmentYear] {
+        installmentsByDueDate.reduce(into: []) { years, installment in
+            if years.last?.year == installment.year {
+                years[years.count - 1].installments.append(installment)
+            } else {
+                years.append(LiabilityInstallmentYear(year: installment.year, installments: [installment]))
+            }
+        }
     }
 
     var isValid: Bool {

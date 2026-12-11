@@ -8,6 +8,13 @@ private func liabilityPercent(_ fraction: Double) -> String {
     fraction.formatted(.percent.locale(Locale(identifier: "pl_PL")).precision(.fractionLength(1)))
 }
 
+enum LiabilityTab: String, CaseIterable, Identifiable {
+    case progress = "Postęp"
+    case plan = "Plan spłaty"
+
+    var id: String { rawValue }
+}
+
 private struct LiabilityInstallmentDraft: Identifiable {
     let id: String
     let liabilityID: String
@@ -23,6 +30,7 @@ private struct LiabilityRepeatDraft: Identifiable {
 struct LiabilityWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
     @Binding var selectedID: String
+    @Binding var tab: LiabilityTab
     @State private var editingLiability: HouseholdLiability?
     @State private var editingInstallment: LiabilityInstallmentDraft?
     @State private var generatingFor: HouseholdLiability?
@@ -30,6 +38,7 @@ struct LiabilityWorkspaceView: View {
     @State private var liabilityToDelete: HouseholdLiability?
     @State private var installmentToDelete: LiabilityInstallmentDraft?
     @State private var error: String?
+    @State private var expandedYears: [String: Bool] = [:]
 
     private var selected: HouseholdLiability? {
         store.document.allHouseholdLiabilities.first(where: { $0.id == selectedID })
@@ -70,6 +79,8 @@ struct LiabilityWorkspaceView: View {
                     liability.installments[index] = updated
                 } else { liability.installments.append(updated) }
                 guard store.document.upsertHouseholdLiability(liability) else { return false }
+                tab = .plan
+                reveal([updated], in: liability.id)
                 store.save()
                 return store.errorMessage == nil
             }
@@ -79,6 +90,8 @@ struct LiabilityWorkspaceView: View {
                 guard var liability = store.document.allHouseholdLiabilities.first(where: { $0.id == item.id }) else { return false }
                 liability.installments.append(contentsOf: generated)
                 guard store.document.upsertHouseholdLiability(liability) else { return false }
+                tab = .plan
+                reveal(generated, in: liability.id)
                 store.save()
                 return store.errorMessage == nil
             }
@@ -88,6 +101,7 @@ struct LiabilityWorkspaceView: View {
                 guard var current = store.document.allHouseholdLiabilities.first(where: { $0.id == draft.liability.id }) else { return false }
                 current.installments.append(contentsOf: copies)
                 guard store.document.upsertHouseholdLiability(current) else { return false }
+                reveal(copies, in: current.id)
                 store.save()
                 return store.errorMessage == nil
             }
@@ -110,7 +124,10 @@ struct LiabilityWorkspaceView: View {
                 if let draft = installmentToDelete,
                    var liability = store.document.allHouseholdLiabilities.first(where: { $0.id == draft.liabilityID }) {
                     liability.installments.removeAll { $0.id == draft.id }
-                    if store.document.upsertHouseholdLiability(liability) { store.save() }
+                    if store.document.upsertHouseholdLiability(liability) {
+                        reveal([draft.installment], in: liability.id)
+                        store.save()
+                    }
                 }
                 installmentToDelete = nil
             }
@@ -119,6 +136,17 @@ struct LiabilityWorkspaceView: View {
         .alert("Nie udało się zapisać", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+    }
+
+    private func yearKey(_ year: String, in liabilityID: String) -> String {
+        "\(liabilityID)/\(year)"
+    }
+
+    // Keeps the result of a user's change visible, even if its year would be collapsed.
+    private func reveal(_ installments: [LiabilityInstallment], in liabilityID: String) {
+        for installment in installments {
+            expandedYears[yearKey(installment.year, in: liabilityID)] = true
+        }
     }
 
     private func details(_ liability: HouseholdLiability) -> some View {
@@ -141,7 +169,25 @@ struct LiabilityWorkspaceView: View {
                 summary("Spłacono kapitału", liability.paidReductionCents)
                 summary("Pozostałe wydatki w planie", liability.remainingPaymentsCents)
             }
-            if !liability.installments.isEmpty { progressPanel(liability) }
+            if liability.installments.isEmpty {
+                planPanel(liability)
+            } else {
+                Picker("Widok zobowiązania", selection: $tab) {
+                    ForEach(LiabilityTab.allCases) { item in Text(item.rawValue).tag(item) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                switch tab {
+                case .progress: progressPanel(liability)
+                case .plan: planPanel(liability)
+                }
+            }
+        }
+    }
+
+    private func planPanel(_ liability: HouseholdLiability) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
             Text("Saldo maleje o pole „Zmniejsza dług” dopiero po oznaczeniu części raty jako opłaconej. Wydatek może być wyższy, np. o odsetki. Nie dodawaj tego samego długu także w Kredytach ani zwykłej raty w Wydatkach, bo kwoty będą policzone podwójnie.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -161,40 +207,77 @@ struct LiabilityWorkspaceView: View {
                 Text("Brak planu. Saldo wpływa na wartość netto, lecz nie pojawia się w miesięcznych wydatkach.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(liability.installmentsByDueDate) { installment in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(installment.name).font(.headline)
-                        Text(Money.format(installment.plannedAmountCents)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Powiel ratę") { repeatingInstallment = LiabilityRepeatDraft(
-                            id: installment.id, liability: liability, installment: installment) }
-                            .accessibilityLabel("Powiel ratę \(installment.name)")
-                        Button("Edytuj ratę") { editingInstallment = LiabilityInstallmentDraft(
-                            id: installment.id, liabilityID: liability.id, installment: installment) }
-                        Button(role: .destructive) { installmentToDelete = LiabilityInstallmentDraft(
-                            id: installment.id, liabilityID: liability.id, installment: installment) } label: {
-                            Image(systemName: "trash")
-                        }.accessibilityLabel("Usuń ratę \(installment.name)")
-                    }
-                    ForEach(installment.partsByDueDate) { part in
-                        HStack {
-                            Text(part.dueDate).monospacedDigit().frame(width: 100, alignment: .leading)
-                            Text(part.name).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(Money.format(part.amountCents)).monospacedDigit().frame(width: 110, alignment: .trailing)
-                            Text("Dług −\(Money.format(part.balanceReductionCents))")
-                                .foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
-                            Toggle("Opłacona", isOn: Binding(get: { part.isPaid }, set: { paid in
-                                if store.document.setLiabilityPartPaid(liabilityID: liability.id,
-                                    partID: part.id, isPaid: paid) { store.save() }
-                            })).labelsHidden().accessibilityLabel("\(part.name) opłacona")
-                        }
-                    }
-                }
-                .padding(14)
-                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
+            ForEach(liability.installmentsByYear) { year in
+                yearSection(year, of: liability)
             }
         }
+    }
+
+    private func yearSection(_ year: LiabilityInstallmentYear, of liability: HouseholdLiability) -> some View {
+        let key = yearKey(year.year, in: liability.id)
+        let isExpanded = expandedYears[key] ?? !year.isPaid
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { expandedYears[key] = !isExpanded } label: {
+                HStack {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right").frame(width: 14)
+                        .accessibilityHidden(true)
+                    Text(year.year).font(.headline)
+                    Text("Opłacone raty: \(year.paidCount)/\(year.installments.count)")
+                        .foregroundStyle(.secondary)
+                    if year.isPaid {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer()
+                    Text(Money.format(year.plannedCents)).monospacedDigit()
+                }
+                .contentShape(Rectangle())
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "rozwinięty" : "zwinięty")
+            if isExpanded {
+                ForEach(year.installments) { installment in
+                    installmentCard(installment, of: liability)
+                }
+            }
+        }
+    }
+
+    private func installmentCard(_ installment: LiabilityInstallment,
+                                 of liability: HouseholdLiability) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(installment.name).font(.headline)
+                Text(Money.format(installment.plannedAmountCents)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Powiel ratę") { repeatingInstallment = LiabilityRepeatDraft(
+                    id: installment.id, liability: liability, installment: installment) }
+                    .accessibilityLabel("Powiel ratę \(installment.name)")
+                Button("Edytuj ratę") { editingInstallment = LiabilityInstallmentDraft(
+                    id: installment.id, liabilityID: liability.id, installment: installment) }
+                Button(role: .destructive) { installmentToDelete = LiabilityInstallmentDraft(
+                    id: installment.id, liabilityID: liability.id, installment: installment) } label: {
+                    Image(systemName: "trash")
+                }.accessibilityLabel("Usuń ratę \(installment.name)")
+            }
+            ForEach(installment.partsByDueDate) { part in
+                HStack {
+                    Text(part.dueDate).monospacedDigit().frame(width: 100, alignment: .leading)
+                    Text(part.name).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(Money.format(part.amountCents)).monospacedDigit().frame(width: 110, alignment: .trailing)
+                    Text("Dług −\(Money.format(part.balanceReductionCents))")
+                        .foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
+                    Toggle("Opłacona", isOn: Binding(get: { part.isPaid }, set: { paid in
+                        reveal([installment], in: liability.id)
+                        if store.document.setLiabilityPartPaid(liabilityID: liability.id,
+                            partID: part.id, isPaid: paid) { store.save() }
+                    })).labelsHidden().accessibilityLabel("\(part.name) opłacona")
+                }
+            }
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func summary(_ label: String, _ amount: Int) -> some View {
