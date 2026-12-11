@@ -14,6 +14,13 @@ enum Section: String, CaseIterable, Identifiable {
     case cash = "Gotówka"
     case settings = "Ustawienia"
     var id: String { rawValue }
+    var usesMonth: Bool {
+        switch self {
+        case .overview, .expenses, .income, .loans: return true
+        case .netWorth, .liabilities, .insurance, .investments, .investmentIncome,
+             .realEstate, .cash, .settings: return false
+        }
+    }
     var symbol: String {
         switch self {
         case .overview: return "chart.pie"
@@ -253,7 +260,7 @@ struct BudgetView: View {
             }
             Spacer()
             if store.isSaving { ProgressView("Zapisywanie…").controlSize(.small) }
-            if section != .netWorth {
+            if section.usesMonth {
                 Picker("Miesiąc", selection: Binding(get: { selectedMonth }, set: { month = $0 })) {
                     ForEach(document.months, id: \.self) { Text($0).tag($0) }
                 }
