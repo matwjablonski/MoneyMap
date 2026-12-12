@@ -27,6 +27,8 @@ private enum RateText {
     static func display(_ basisPoints: Int) -> String { format(basisPoints) + "%" }
 }
 
+private func fmt(_ cents: Int, _ currency: CashCurrency) -> String { SavingsCurrency.format(cents, currency) }
+
 private func plainAmount(_ cents: Int) -> String {
     String(format: "%.2f", Double(cents) / 100).replacingOccurrences(of: ".", with: ",")
 }
@@ -166,6 +168,15 @@ struct SavingsWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder private func missingRateNote(_ currencies: [CashCurrency]) -> some View {
+        let codes = Array(Set(currencies.map(\.rawValue))).sorted()
+        if !codes.isEmpty {
+            Label("Brak kursu \(codes.joined(separator: ", ")). Pozycje w tych walutach nie są wliczone do sumy. Ustaw kurs w sekcji Gotówka.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(.orange)
+        }
+    }
+
     private func empty(_ title: String, _ symbol: String, _ text: String) -> some View {
         ContentUnavailableView(title, systemImage: symbol, description: Text(text))
             .frame(maxWidth: .infinity, minHeight: 240)
@@ -178,16 +189,20 @@ struct SavingsWorkspaceView: View {
         if accounts.isEmpty {
             empty("Brak kont oszczędnościowych", "banknote", "Dodaj konto i wpisz jego saldo.")
         } else {
-            total("Razem na kontach", accounts.reduce(0) { $0 + $1.balanceCents })
+            total("Razem na kontach (w PLN)", accounts.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +))
+            missingRateNote(accounts.filter { $0.valuePLNCents(in: document) == nil }.map(\.effectiveCurrency))
             ForEach(accounts) { account in
                 card(title: account.name, subtitle: account.bank.isEmpty ? "Konto oszczędnościowe" : account.bank,
                      edit: { editingAccount = account },
                      delete: { pendingDeletion = PendingDeletion(id: account.id, kind: .accounts, name: account.name) }) {
                     HStack(spacing: 14) {
-                        metric("Saldo z \(account.balanceDate)", Money.format(account.balanceCents))
+                        metric("Saldo z \(account.balanceDate)", fmt(account.balanceCents, account.effectiveCurrency))
+                        if account.effectiveCurrency != .pln {
+                            metric("Wartość w PLN", account.valuePLNCents(in: document).map(Money.format) ?? "brak kursu")
+                        }
                         metric("Oprocentowanie", account.annualRateBasisPoints.map(RateText.display) ?? "—")
                         metric("Odsetki w skali roku (brutto)",
-                               account.projectedYearlyInterestCents.map(Money.format) ?? "—")
+                               account.projectedYearlyInterestCents.map { fmt($0, account.effectiveCurrency) } ?? "—")
                     }
                 }
             }
@@ -235,7 +250,8 @@ struct SavingsWorkspaceView: View {
         if bonds.isEmpty {
             empty("Brak obligacji", "doc.text", "Dodaj obligacje i wpisz ich bieżącą wartość z konta maklerskiego lub banku.")
         } else {
-            total("Razem w obligacjach", bonds.reduce(0) { $0 + $1.currentValueCents })
+            total("Razem w obligacjach (w PLN)", bonds.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +))
+            missingRateNote(bonds.filter { $0.valuePLNCents(in: document) == nil }.map(\.effectiveCurrency))
             Text("Wartość bieżąca wpisujesz ręcznie. Po \(BondPosition.staleAfterDays) dniach od ostatniej aktualizacji pojawia się ostrzeżenie.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(bonds) { bond in
@@ -244,9 +260,12 @@ struct SavingsWorkspaceView: View {
                      edit: { editingBond = bond },
                      delete: { pendingDeletion = PendingDeletion(id: bond.id, kind: .bonds, name: bond.name) }) {
                     HStack(spacing: 14) {
-                        metric("Koszt zakupu", Money.format(bond.costCents))
-                        metric("Wartość z \(bond.valueDate)", Money.format(bond.currentValueCents))
-                        metric("Zysk względem kosztu", Money.format(bond.gainCents))
+                        metric("Koszt zakupu", fmt(bond.costCents, bond.effectiveCurrency))
+                        metric("Wartość z \(bond.valueDate)", fmt(bond.currentValueCents, bond.effectiveCurrency))
+                        if bond.effectiveCurrency != .pln {
+                            metric("Wartość w PLN", bond.valuePLNCents(in: document).map(Money.format) ?? "brak kursu")
+                        }
+                        metric("Zysk względem kosztu", fmt(bond.gainCents, bond.effectiveCurrency))
                     }
                     let details = [bond.rateDescription, bond.maturityDate.map { "wykup \($0)" }]
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -274,6 +293,7 @@ private struct SavingsAccountEditor: View {
     @State private var balance: String
     @State private var date: String
     @State private var rate: String
+    @State private var currency: CashCurrency
     @State private var saveError = false
 
     init(account: SavingsAccount, onSave: @escaping (SavingsAccount) -> Bool) {
@@ -282,6 +302,7 @@ private struct SavingsAccountEditor: View {
         _bank = State(initialValue: account.bank)
         _balance = State(initialValue: account.balanceCents == 0 ? "" : plainAmount(account.balanceCents))
         _date = State(initialValue: account.balanceDate)
+        _currency = State(initialValue: account.effectiveCurrency)
         _rate = State(initialValue: account.annualRateBasisPoints.map(RateText.format) ?? "")
     }
 
@@ -296,7 +317,10 @@ private struct SavingsAccountEditor: View {
             Text("Konto oszczędnościowe").font(.title2.bold())
             TextField("Nazwa", text: $name)
             TextField("Bank", text: $bank)
-            TextField("Saldo (zł)", text: $balance)
+            Picker("Waluta", selection: $currency) {
+                ForEach(CashCurrency.allCases) { Text($0.rawValue).tag($0) }
+            }
+            TextField("Saldo (\(currency.rawValue))", text: $balance)
             TextField("Data salda (RRRR-MM-DD)", text: $date)
             TextField("Oprocentowanie roczne (%, opcjonalnie)", text: $rate)
             if !valid { Text("Uzupełnij nazwę, saldo (liczba), poprawną datę RRRR-MM-DD i ewentualnie oprocentowanie 0–100.").font(.caption).foregroundStyle(.secondary) }
@@ -310,6 +334,7 @@ private struct SavingsAccountEditor: View {
                     updated.name = name.trimmingCharacters(in: .whitespaces)
                     updated.bank = bank.trimmingCharacters(in: .whitespaces)
                     updated.balanceCents = cents
+                    updated.currency = currency == .pln ? nil : currency
                     updated.balanceDate = date.trimmingCharacters(in: .whitespaces)
                     updated.annualRateBasisPoints = rate.trimmingCharacters(in: .whitespaces).isEmpty ? nil : RateText.parse(rate)
                     if onSave(updated) { dismiss() } else { saveError = true }
@@ -408,12 +433,14 @@ private struct BondEditor: View {
     @State private var valueDate: String
     @State private var maturity: String
     @State private var rateDescription: String
+    @State private var currency: CashCurrency
     @State private var saveError = false
 
     init(bond: BondPosition, onSave: @escaping (BondPosition) -> Bool) {
         self.bond = bond; self.onSave = onSave
         _name = State(initialValue: bond.name)
         _kind = State(initialValue: bond.kind)
+        _currency = State(initialValue: bond.effectiveCurrency)
         _units = State(initialValue: String(bond.units))
         _cost = State(initialValue: bond.costCents == 0 ? "" : plainAmount(bond.costCents))
         _value = State(initialValue: bond.currentValueCents == 0 ? "" : plainAmount(bond.currentValueCents))
@@ -428,6 +455,7 @@ private struct BondEditor: View {
         var updated = bond
         updated.name = name.trimmingCharacters(in: .whitespaces)
         updated.kind = kind
+        updated.currency = currency == .pln ? nil : currency
         updated.units = count
         updated.costCents = costCents
         updated.currentValueCents = valueCents
@@ -447,8 +475,11 @@ private struct BondEditor: View {
             }
             TextField("Nazwa lub seria (np. EDO0634)", text: $name)
             TextField("Liczba sztuk / jednostek", text: $units)
-            TextField("Koszt zakupu (zł)", text: $cost)
-            TextField("Wartość bieżąca (zł)", text: $value)
+            Picker("Waluta", selection: $currency) {
+                ForEach(CashCurrency.allCases) { Text($0.rawValue).tag($0) }
+            }
+            TextField("Koszt zakupu (\(currency.rawValue))", text: $cost)
+            TextField("Wartość bieżąca (\(currency.rawValue))", text: $value)
             TextField("Data wartości (RRRR-MM-DD)", text: $valueDate)
             TextField("Termin wykupu (RRRR-MM-DD, opcjonalnie)", text: $maturity)
             TextField("Oprocentowanie (opis, opcjonalnie)", text: $rateDescription)

@@ -164,3 +164,36 @@ private func fullDocument() -> BudgetDocument {
     #expect(deposit().status(on: day("2025-12-31")) == .upcoming)
     #expect(deposit().valueCents(on: day("2025-12-31")) == 0)
 }
+
+@Test func foreignCurrencyAccountsAndBondsAreConvertedWithTheStoredRate() {
+    var document = fullDocument()
+    ok(document.upsertSavingsAccount(SavingsAccount(id: "usd", name: "Konto USD", bank: "Bank",
+        balanceCents: 100_000, balanceDate: "2026-12-01", currency: .usd)))
+    ok(document.upsertBondPosition(BondPosition(id: "eur", name: "Bund", kind: .corporate, units: 1,
+        costCents: 90_000, currentValueCents: 100_000, valueDate: "2026-03-01", currency: .eur)))
+    let asOf = day("2026-03-15")
+    // No rates yet: the foreign positions are listed as unvalued and left out of the totals.
+    var snapshot = OverviewFinanceSnapshot(document: document, asOf: asOf)
+    #expect(snapshot.assetTotalCents == 1_617_140)
+    #expect(snapshot.assetsWithoutQuote.contains("Konto USD · Konto USD"))
+    #expect(snapshot.assetsWithoutQuote.contains("Obligacja EUR · Bund"))
+    ok(document.setCashQuote(CashQuote(currency: .usd, rateTenThousandthsPLN: 40_000,
+        effectiveDate: "2026-03-01", source: .manual)))
+    ok(document.setCashQuote(CashQuote(currency: .eur, rateTenThousandthsPLN: 43_000,
+        effectiveDate: "2026-03-01", source: .manual)))
+    snapshot = OverviewFinanceSnapshot(document: document, asOf: asOf)
+    let values = Dictionary(uniqueKeysWithValues: snapshot.assets.map { ($0.id, $0.valueCents) })
+    #expect(values["savings"] == 500_000 + 400_000)
+    #expect(values["bonds"] == 107_140 + 430_000)
+    #expect(snapshot.assetsWithoutQuote.isEmpty)
+    let family = FamilyBalanceSnapshot(document: document, asOf: asOf)
+    #expect(family.assetTotalCents == snapshot.assetTotalCents)
+}
+
+@Test func currencyIsOptionalInOlderFilesAndFormatsPerCurrency() throws {
+    let legacy = Data(#"{"id":"a","name":"K","bank":"B","balanceCents":100,"balanceDate":"2026-01-01"}"#.utf8)
+    let account = try JSONDecoder().decode(SavingsAccount.self, from: legacy)
+    #expect(account.effectiveCurrency == .pln)
+    #expect(SavingsCurrency.format(123_456, .pln) == Money.format(123_456))
+    #expect(SavingsCurrency.format(123_456, .usd).hasSuffix("USD"))
+}

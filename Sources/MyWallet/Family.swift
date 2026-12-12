@@ -89,7 +89,7 @@ struct FamilyBalanceSnapshot {
         }
         for account in document.allSavingsAccounts {
             items.append(FamilyBalanceItem(id: "savings:\(account.id)",
-                name: "Konto oszczędnościowe · \(account.name)", kind: .asset, valueCents: account.balanceCents))
+                name: "Konto oszczędnościowe · \(account.name)", kind: .asset, valueCents: account.valuePLNCents(in: document)))
         }
         for deposit in document.allTermDeposits where deposit.isClosed != true {
             items.append(FamilyBalanceItem(id: "deposit:\(deposit.id)",
@@ -97,7 +97,7 @@ struct FamilyBalanceSnapshot {
         }
         for bond in document.allBondPositions {
             items.append(FamilyBalanceItem(id: "bond:\(bond.id)",
-                name: "Obligacja · \(bond.name)", kind: .asset, valueCents: bond.currentValueCents))
+                name: "Obligacja · \(bond.name)", kind: .asset, valueCents: bond.valuePLNCents(in: document)))
         }
         for loan in document.allLoans {
             items.append(FamilyBalanceItem(id: "loan:\(loan.id)", name: loan.name, kind: .liability,

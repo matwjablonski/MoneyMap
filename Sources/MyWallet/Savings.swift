@@ -40,6 +40,22 @@ enum SavingsDates {
     }
 }
 
+enum SavingsCurrency {
+    static func pln(amountCents: Int, currency: CashCurrency, document: BudgetDocument) -> Int? {
+        if currency == .pln { return amountCents }
+        guard let quote = document.cashQuote(for: currency) else { return nil }
+        return CashRate.valueCents(amountCents: amountCents, rateTenThousandthsPLN: quote.rateTenThousandthsPLN)
+    }
+
+    /// "1 234,56 USD"; PLN keeps the app's usual "zł" format.
+    static func format(_ cents: Int, _ currency: CashCurrency) -> String {
+        guard currency != .pln else { return Money.format(cents) }
+        let amount = (Decimal(cents) / 100).formatted(.number.locale(Locale(identifier: "pl_PL"))
+            .precision(.fractionLength(2)))
+        return "\(amount) \(currency.rawValue)"
+    }
+}
+
 struct SavingsAccount: Identifiable, Codable, Equatable {
     var id: String
     var name: String
@@ -48,6 +64,15 @@ struct SavingsAccount: Identifiable, Codable, Equatable {
     /// Date the balance was last confirmed, "yyyy-MM-dd".
     var balanceDate: String
     var annualRateBasisPoints: Int? = nil
+    /// nil means PLN, so files written before currencies existed keep loading unchanged.
+    var currency: CashCurrency? = nil
+
+    var effectiveCurrency: CashCurrency { currency ?? .pln }
+
+    /// Balance in PLN, converted with the stored exchange rate; nil when the rate is missing.
+    func valuePLNCents(in document: BudgetDocument) -> Int? {
+        SavingsCurrency.pln(amountCents: balanceCents, currency: effectiveCurrency, document: document)
+    }
 
     var isValid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && balanceCents >= 0

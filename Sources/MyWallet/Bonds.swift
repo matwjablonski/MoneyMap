@@ -29,6 +29,14 @@ struct BondPosition: Identifiable, Codable, Equatable {
     var maturityDate: String? = nil
     /// Free text, e.g. "5,95% w pierwszym roku, potem inflacja + 2%".
     var rateDescription: String? = nil
+    /// Currency of the cost and the current value; nil means PLN (older files).
+    var currency: CashCurrency? = nil
+
+    var effectiveCurrency: CashCurrency { currency ?? .pln }
+
+    func valuePLNCents(in document: BudgetDocument) -> Int? {
+        SavingsCurrency.pln(amountCents: currentValueCents, currency: effectiveCurrency, document: document)
+    }
 
     var isValid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && units > 0 && costCents >= 0

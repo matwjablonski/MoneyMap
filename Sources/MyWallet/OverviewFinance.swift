@@ -107,18 +107,24 @@ struct OverviewFinanceSnapshot {
             assets.append(OverviewAsset(id: "real-estate", name: "Nieruchomości",
                                         valueCents: currentProperties.reduce(0, +)))
         }
-        let savings = document.allSavingsAccounts.reduce(0) { $0 + $1.balanceCents }
+        let savingsHeld = document.allSavingsAccounts.filter { $0.balanceCents > 0 }
+        let savings = savingsHeld.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +)
         if savings > 0 {
             assets.append(OverviewAsset(id: "savings", name: "Konta oszczędnościowe", valueCents: savings))
         }
+        assetsWithoutQuote.append(contentsOf: savingsHeld.filter { $0.valuePLNCents(in: document) == nil }
+            .map { "Konto \($0.effectiveCurrency.rawValue) · \($0.name)" })
         let deposits = document.allTermDeposits.reduce(0) { $0 + $1.valueCents(on: asOf) }
         if deposits > 0 {
             assets.append(OverviewAsset(id: "deposits", name: "Lokaty", valueCents: deposits))
         }
-        let bonds = document.allBondPositions.reduce(0) { $0 + $1.currentValueCents }
+        let bondsHeld = document.allBondPositions.filter { $0.currentValueCents > 0 }
+        let bonds = bondsHeld.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +)
         if bonds > 0 {
             assets.append(OverviewAsset(id: "bonds", name: "Obligacje", valueCents: bonds))
         }
+        assetsWithoutQuote.append(contentsOf: bondsHeld.filter { $0.valuePLNCents(in: document) == nil }
+            .map { "Obligacja \($0.effectiveCurrency.rawValue) · \($0.name)" })
         staleBonds = document.allBondPositions.filter { $0.currentValueCents > 0 && $0.isStale(asOf: asOf) }.map(\.name)
         propertiesWithoutValuation = document.allRealEstateProperties.filter {
             $0.latestValuation(on: asOf) == nil
