@@ -47,6 +47,20 @@ enum SavingsCurrency {
         return CashRate.valueCents(amountCents: amountCents, rateTenThousandthsPLN: quote.rateTenThousandthsPLN)
     }
 
+    static func plnPriceTicks(_ ticks: Int, rateTenThousandths: Int) -> Int {
+        var converted = Decimal(ticks) * Decimal(rateTenThousandths) / 10_000
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &converted, 0, .plain)
+        return NSDecimalNumber(decimal: rounded).intValue
+    }
+
+    /// Per-unit price with four decimals, "107,1400 zł" or "25,0000 USD".
+    static func formatPrice(_ ticks: Int, _ currency: CashCurrency) -> String {
+        let amount = (Decimal(ticks) / 10_000).formatted(.number.locale(Locale(identifier: "pl_PL"))
+            .precision(.fractionLength(4)))
+        return "\(amount) \(currency == .pln ? "zł" : currency.rawValue)"
+    }
+
     /// "1 234,56 USD"; PLN keeps the app's usual "zł" format.
     static func format(_ cents: Int, _ currency: CashCurrency) -> String {
         guard currency != .pln else { return Money.format(cents) }

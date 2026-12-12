@@ -82,7 +82,7 @@ struct SavingsWorkspaceView: View {
             }
         }
         .sheet(item: $editingBond) { bond in
-            BondEditor(bond: bond) { saved in
+            BondEditor(bond: bond, quoteRate: { store.document.cashQuote(for: $0)?.rateTenThousandthsPLN }) { saved in
                 guard store.document.upsertBondPosition(saved) else { return false }
                 store.save()
                 return store.errorMessage == nil
@@ -252,7 +252,7 @@ struct SavingsWorkspaceView: View {
         } else {
             total("Razem w obligacjach (w PLN)", bonds.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +))
             missingRateNote(bonds.filter { $0.valuePLNCents(in: document) == nil }.map(\.effectiveCurrency))
-            Text("Wartość bieżąca wpisujesz ręcznie. Po \(BondPosition.staleAfterDays) dniach od ostatniej aktualizacji pojawia się ostrzeżenie.")
+            Text("Cenę brudną (kurs plus narosłe odsetki) za sztukę wpisujesz ręcznie, wartość liczy się jako sztuki × cena. Po \(BondPosition.staleAfterDays) dniach od ostatniej aktualizacji pojawia się ostrzeżenie.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(bonds) { bond in
                 card(title: bond.name, subtitle: "\(bond.kind.title) · \(bond.units) szt.",
@@ -261,6 +261,13 @@ struct SavingsWorkspaceView: View {
                      delete: { pendingDeletion = PendingDeletion(id: bond.id, kind: .bonds, name: bond.name) }) {
                     HStack(spacing: 14) {
                         metric("Koszt zakupu", fmt(bond.costCents, bond.effectiveCurrency))
+                        if let price = bond.effectivePriceTicks {
+                            metric("Cena brudna za szt.", SavingsCurrency.formatPrice(price, bond.effectiveCurrency))
+                            if bond.effectiveCurrency != .pln {
+                                metric("Cena brudna w PLN", bond.pricePLNTicks(in: document)
+                                    .map { SavingsCurrency.formatPrice($0, .pln) } ?? "brak kursu")
+                            }
+                        }
                         metric("Wartość z \(bond.valueDate)", fmt(bond.currentValueCents, bond.effectiveCurrency))
                         if bond.effectiveCurrency != .pln {
                             metric("Wartość w PLN", bond.valuePLNCents(in: document).map(Money.format) ?? "brak kursu")
@@ -425,25 +432,30 @@ private struct BondEditor: View {
     @Environment(\.dismiss) private var dismiss
     let bond: BondPosition
     let onSave: (BondPosition) -> Bool
+    let quoteRate: (CashCurrency) -> Int?
     @State private var name: String
     @State private var kind: BondKind
     @State private var units: String
     @State private var cost: String
-    @State private var value: String
+    @State private var price: String
     @State private var valueDate: String
     @State private var maturity: String
     @State private var rateDescription: String
     @State private var currency: CashCurrency
     @State private var saveError = false
 
-    init(bond: BondPosition, onSave: @escaping (BondPosition) -> Bool) {
-        self.bond = bond; self.onSave = onSave
+    init(bond: BondPosition, quoteRate: @escaping (CashCurrency) -> Int?,
+         onSave: @escaping (BondPosition) -> Bool) {
+        self.bond = bond; self.onSave = onSave; self.quoteRate = quoteRate
         _name = State(initialValue: bond.name)
         _kind = State(initialValue: bond.kind)
         _currency = State(initialValue: bond.effectiveCurrency)
         _units = State(initialValue: String(bond.units))
         _cost = State(initialValue: bond.costCents == 0 ? "" : plainAmount(bond.costCents))
-        _value = State(initialValue: bond.currentValueCents == 0 ? "" : plainAmount(bond.currentValueCents))
+        _price = State(initialValue: bond.effectivePriceTicks.map {
+            (Decimal($0) / 10_000).formatted(.number.locale(Locale(identifier: "pl_PL")).precision(.fractionLength(4))
+                .grouping(.never))
+        } ?? "")
         _valueDate = State(initialValue: bond.valueDate)
         _maturity = State(initialValue: bond.maturityDate ?? "")
         _rateDescription = State(initialValue: bond.rateDescription ?? "")
@@ -451,14 +463,15 @@ private struct BondEditor: View {
 
     private var candidate: BondPosition? {
         guard let count = Int(units.trimmingCharacters(in: .whitespaces)),
-              let costCents = Money.parse(cost), let valueCents = Money.parse(value) else { return nil }
+              let costCents = Money.parse(cost), let priceTicks = PriceTicks.parse(price) else { return nil }
         var updated = bond
         updated.name = name.trimmingCharacters(in: .whitespaces)
         updated.kind = kind
         updated.currency = currency == .pln ? nil : currency
         updated.units = count
         updated.costCents = costCents
-        updated.currentValueCents = valueCents
+        updated.dirtyPriceTicks = priceTicks
+        updated.currentValueCents = BondPosition.valueCents(units: count, priceTicks: priceTicks)
         updated.valueDate = valueDate.trimmingCharacters(in: .whitespaces)
         let trimmedMaturity = maturity.trimmingCharacters(in: .whitespaces)
         updated.maturityDate = trimmedMaturity.isEmpty ? nil : trimmedMaturity
@@ -479,14 +492,22 @@ private struct BondEditor: View {
                 ForEach(CashCurrency.allCases) { Text($0.rawValue).tag($0) }
             }
             TextField("Koszt zakupu (\(currency.rawValue))", text: $cost)
-            TextField("Wartość bieżąca (\(currency.rawValue))", text: $value)
+            TextField("Cena brudna za sztukę (\(currency == .pln ? "zł" : currency.rawValue), 4 miejsca po przecinku)", text: $price)
+            if let candidate, let ticks = candidate.dirtyPriceTicks {
+                let plnRate = currency == .pln ? 10_000 : quoteRate(currency)
+                Text("Wartość: \(SavingsCurrency.format(candidate.currentValueCents, currency))"
+                     + (currency == .pln ? "" : plnRate.map {
+                        ", cena w PLN: \(SavingsCurrency.formatPrice(SavingsCurrency.plnPriceTicks(ticks, rateTenThousandths: $0), .pln))"
+                     } ?? ", brak kursu \(currency.rawValue) (ustaw w Gotówce)"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             TextField("Data wartości (RRRR-MM-DD)", text: $valueDate)
             TextField("Termin wykupu (RRRR-MM-DD, opcjonalnie)", text: $maturity)
             TextField("Oprocentowanie (opis, opcjonalnie)", text: $rateDescription)
-            Text("Wartość bieżąca to kwota z konta maklerskiego, banku lub IKE. Aplikacja jej nie wylicza, więc aktualizuj ją okresowo.")
+            Text("Cena brudna to kurs plus narosłe odsetki od ostatniego kuponu, czyli kwota, którą dostałbyś przy sprzedaży. Aplikacja jej nie pobiera, więc aktualizuj ją okresowo.")
                 .font(.caption).foregroundStyle(.secondary)
             if candidate == nil { Text("Uzupełnij nazwę, liczbę sztuk (całkowitą), koszt, wartość oraz poprawne daty RRRR-MM-DD.").font(.caption).foregroundStyle(.secondary) }
-            if saveError { Text("Nie udało się zapisać obligacji. Sprawdź, czy taka pozycja już nie istnieje, albo czy plik z danymi jest dostępny.").foregroundStyle(.red) }
+            if saveError { Text("Nie udało się zapisać obligacji. Sprawdź, czy plik z danymi jest dostępny.").foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }

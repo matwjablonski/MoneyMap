@@ -31,6 +31,35 @@ struct BondPosition: Identifiable, Codable, Equatable {
     var rateDescription: String? = nil
     /// Currency of the cost and the current value; nil means PLN (older files).
     var currency: CashCurrency? = nil
+    /// Dirty price (quote plus accrued interest) per unit in 1/10 000 of the currency unit.
+    /// When set, `currentValueCents` must equal units × this price. Older files keep a manual value only.
+    var dirtyPriceTicks: Int? = nil
+
+    /// Position value in cents for `units` held at a per-unit price in ticks.
+    static func valueCents(units: Int, priceTicks: Int) -> Int {
+        var amount = Decimal(units) * Decimal(priceTicks) / 100
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &amount, 0, .plain)
+        return NSDecimalNumber(decimal: rounded).intValue
+    }
+
+    /// The per-unit price, entered or derived from the manual value of an older record.
+    var effectivePriceTicks: Int? {
+        if let dirtyPriceTicks { return dirtyPriceTicks }
+        guard units > 0, currentValueCents > 0 else { return nil }
+        var price = Decimal(currentValueCents) * 100 / Decimal(units)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &price, 0, .plain)
+        return NSDecimalNumber(decimal: rounded).intValue
+    }
+
+    /// Per-unit price converted to PLN ticks; nil when the exchange rate is missing.
+    func pricePLNTicks(in document: BudgetDocument) -> Int? {
+        guard let ticks = effectivePriceTicks else { return nil }
+        if effectiveCurrency == .pln { return ticks }
+        guard let quote = document.cashQuote(for: effectiveCurrency) else { return nil }
+        return SavingsCurrency.plnPriceTicks(ticks, rateTenThousandths: quote.rateTenThousandthsPLN)
+    }
 
     var effectiveCurrency: CashCurrency { currency ?? .pln }
 
@@ -40,7 +69,9 @@ struct BondPosition: Identifiable, Codable, Equatable {
 
     var isValid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && units > 0 && costCents >= 0
-            && currentValueCents >= 0 && SavingsDates.date(valueDate) != nil
+            && currentValueCents >= 0
+            && (dirtyPriceTicks.map { $0 > 0 && Self.valueCents(units: units, priceTicks: $0) == currentValueCents } ?? true)
+            && SavingsDates.date(valueDate) != nil
             && (maturityDate.map { SavingsDates.date($0) != nil } ?? true)
     }
 
@@ -65,11 +96,8 @@ extension BudgetDocument {
 
     @discardableResult
     mutating func upsertBondPosition(_ bond: BondPosition) -> Bool {
-        guard bond.isValid,
-              !allBondPositions.contains(where: {
-                  $0.id != bond.id && $0.kind == bond.kind
-                      && $0.name.localizedCaseInsensitiveCompare(bond.name) == .orderedSame
-              }) else { return false }
+        // Every purchase of the same series is its own position, so names may repeat.
+        guard bond.isValid else { return false }
         if bondPositions == nil { bondPositions = [] }
         if let index = bondPositions?.firstIndex(where: { $0.id == bond.id }) {
             bondPositions?[index] = bond
