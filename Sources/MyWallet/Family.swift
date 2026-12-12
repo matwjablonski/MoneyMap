@@ -72,6 +72,10 @@ struct FamilyBalanceSnapshot {
             items.append(FamilyBalanceItem(id: "property:\(property.id)", name: property.address,
                 kind: .asset, valueCents: property.latestValuation(on: asOf)?.amountCents))
         }
+        for asset in document.allMovableAssets {
+            items.append(FamilyBalanceItem(id: "movable:\(asset.id)", name: asset.name,
+                kind: .asset, valueCents: asset.latestValuation(on: asOf)?.amountCents))
+        }
         for position in document.allCashPositions {
             items.append(FamilyBalanceItem(id: "cash:\(position.id)",
                 name: "\(position.currency.rawValue) · \(position.location)", kind: .asset,
