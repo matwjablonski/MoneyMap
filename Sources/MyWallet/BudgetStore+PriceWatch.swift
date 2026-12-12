@@ -63,9 +63,23 @@ extension BudgetStore {
     func sendTestPriceAlert() async {
         priceAlertAuthorization = await priceAlertNotifier.authorization()
         if priceAlertAuthorization == .notDetermined { await requestPriceAlertAuthorization() }
-        await priceAlertNotifier.deliver(title: "Money Map: powiadomienie testowe",
-                                         body: "Tak będą wyglądać alerty o spadku ceny.",
-                                         id: "price-alert-test")
+        priceAlertTestResult = nil
+        let delivered = await priceAlertNotifier.deliver(title: "Money Map: powiadomienie testowe",
+                                                         body: "Tak będą wyglądać alerty o spadku ceny.",
+                                                         id: "price-alert-test")
+        priceAlertAuthorization = await priceAlertNotifier.authorization()
+        switch priceAlertAuthorization {
+        case .authorized:
+            priceAlertTestResult = delivered
+                ? "Wysłano powiadomienie testowe. Jeśli go nie widać, sprawdź tryb Skupienia / Nie przeszkadzać i styl powiadomień (Banery lub Alerty) dla Money Map w Ustawieniach systemowych."
+                : "macOS nie przyjął powiadomienia. Spróbuj ponownie lub sprawdź ustawienia powiadomień."
+        case .denied:
+            priceAlertTestResult = "Brak zgody na powiadomienia. Włącz je dla Money Map w Ustawieniach systemowych → Powiadomienia."
+        case .notDetermined, .unknown:
+            priceAlertTestResult = "macOS nie zapytał jeszcze o zgodę lub ją odrzucił. Kliknij ponownie albo włącz powiadomienia w Ustawieniach systemowych."
+        case .unavailable:
+            priceAlertTestResult = "Powiadomienia systemowe działają tylko w zbudowanej aplikacji Money Map.app."
+        }
     }
 
     @discardableResult

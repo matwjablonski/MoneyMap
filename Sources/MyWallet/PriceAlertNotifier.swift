@@ -9,7 +9,9 @@ enum PriceAlertAuthorization: Equatable {
 protocol PriceAlertNotifying: AnyObject {
     func authorization() async -> PriceAlertAuthorization
     func requestAuthorization() async -> PriceAlertAuthorization
-    func deliver(title: String, body: String, id: String) async
+    /// True when the system accepted the notification for display.
+    @discardableResult
+    func deliver(title: String, body: String, id: String) async -> Bool
 }
 
 enum PriceAlertText {
@@ -68,12 +70,18 @@ final class SystemPriceAlertNotifier: PriceAlertNotifying {
         return await authorization()
     }
 
-    func deliver(title: String, body: String, id: String) async {
-        guard let center, await authorization() == .authorized else { return }
+    @discardableResult
+    func deliver(title: String, body: String, id: String) async -> Bool {
+        guard let center, await authorization() == .authorized else { return false }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        do {
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            return true
+        } catch {
+            return false
+        }
     }
 }

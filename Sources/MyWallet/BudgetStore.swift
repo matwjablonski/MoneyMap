@@ -51,6 +51,7 @@ final class BudgetStore: ObservableObject {
     @Published var isCheckingPriceWatches = false
     @Published var priceWatchLastChecked: Date?
     @Published var priceAlertAuthorization: PriceAlertAuthorization = .unknown
+    @Published var priceAlertTestResult: String?
     let priceAlertNotifier: any PriceAlertNotifying
     var priceWatchTask: Task<Void, Never>?
     var priceWatchWakeObserver: NSObjectProtocol?

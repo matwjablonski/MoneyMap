@@ -69,6 +69,7 @@ struct PriceWatchWorkspaceView: View {
                 .disabled(availableAssets(for: nil).isEmpty)
             }
             authorizationNotice
+            testResultNotice
             if watches.isEmpty {
                 ContentUnavailableView("Brak obserwowanych aktywów", systemImage: "bell.badge",
                     description: Text(store.document.watchableAssets.isEmpty
@@ -111,6 +112,23 @@ struct PriceWatchWorkspaceView: View {
             }
         }
         .font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var testResultNotice: some View {
+        if let result = store.priceAlertTestResult {
+            HStack(spacing: 10) {
+                Label(result, systemImage: store.priceAlertAuthorization == .authorized ? "checkmark.circle" : "bell.slash")
+                    .font(.callout)
+                    .foregroundStyle(store.priceAlertAuthorization == .authorized ? Color.secondary : Color.orange)
+                if store.priceAlertAuthorization != .authorized && store.priceAlertAuthorization != .unavailable {
+                    Button("Otwórz Ustawienia systemowe") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var authorizationNotice: some View {

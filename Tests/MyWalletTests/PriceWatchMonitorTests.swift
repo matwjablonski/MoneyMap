@@ -22,7 +22,7 @@ private final class ScriptedCryptoClient: CryptoPriceFetching, @unchecked Sendab
     var status: PriceAlertAuthorization = .authorized
     func authorization() async -> PriceAlertAuthorization { status }
     func requestAuthorization() async -> PriceAlertAuthorization { status }
-    func deliver(title: String, body: String, id: String) async { delivered.append((title, body)) }
+    func deliver(title: String, body: String, id: String) async -> Bool { delivered.append((title, body)); return true }
 }
 
 /// One BTC bought for 50 000 zł: average price 500 000 000 ticks.
