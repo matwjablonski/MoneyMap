@@ -25,6 +25,7 @@ struct InvestmentIncomeWorkspaceView: View {
     private var entries: [InvestmentIncome] {
         (summary?.entries ?? []).sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
     }
+    private var companies: [CompanyDividendRow] { document.dividendReportsByCompany() }
     private var platforms: [String] {
         Array(Set(document.allStockPositions.flatMap { $0.trades.compactMap(\.platform) } +
                   document.allBrokerCashAccounts.map(\.platform))).filter { !$0.isEmpty }.sorted()
@@ -77,6 +78,8 @@ struct InvestmentIncomeWorkspaceView: View {
                         }
                     }
                 }.padding().background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+                let companies = self.companies
+                if !companies.isEmpty { DividendCompaniesPanel(companies: companies) }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Historia wpływów").font(.headline)
                     ForEach(entries) { entry in
@@ -115,6 +118,11 @@ struct InvestmentIncomeWorkspaceView: View {
                                         .foregroundStyle(entry.platform == nil ? .orange : .secondary)
                                 }
                             }.font(.caption)
+                            if entry.kind == .dividend, document.dividendCompany(named: entry.name) == nil {
+                                Label("Nie znaleziono spółki „\(entry.name)” na liście Akcje. Popraw wpis i wybierz właściwy ticker.",
+                                      systemImage: "exclamationmark.triangle")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
                             if entry.amountPLNCents == nil,
                                let rateError = store.investmentIncomeRateErrors[entry.id] {
                                 Text(rateError).font(.caption).foregroundStyle(.red)
@@ -195,7 +203,8 @@ struct InvestmentIncomeWorkspaceView: View {
             }
         }
         .sheet(item: $editedIncome) { entry in
-            InvestmentIncomeEditor(entry: entry, platforms: platforms) { updated in
+            InvestmentIncomeEditor(entry: entry, platforms: platforms, stocks: document.allStockInstruments
+                .sorted { $0.symbol < $1.symbol }, resolve: { document.dividendCompany(named: $0) }) { updated in
                 guard store.document.upsertInvestmentIncome(updated) else { error = "Niepoprawne dane wpływu."; return }
                 store.save()
             }
@@ -250,6 +259,8 @@ private struct InvestmentIncomeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var entry: InvestmentIncome
     let platforms: [String]
+    let stocks: [StockInstrument]
+    let resolve: (String) -> StockInstrument?
     let onSave: (InvestmentIncome) -> Void
     @State private var amount = ""
     @State private var amountPLN = ""
@@ -266,7 +277,23 @@ private struct InvestmentIncomeEditor: View {
                 Picker("Rodzaj", selection: $entry.kind) {
                     ForEach(InvestmentIncomeKind.allCases) { Text($0.title).tag($0) }
                 }
-                TextField("Nazwa / ticker", text: $entry.name)
+                if entry.kind == .dividend {
+                    Picker("Spółka (z listy Akcje)", selection: Binding(
+                        get: { resolve(entry.name)?.symbol ?? "" },
+                        set: { entry.name = $0 })) {
+                        Text("Wybierz spółkę").tag("")
+                        ForEach(stocks) { Text("\($0.symbol) · \($0.name)").tag($0.symbol) }
+                    }
+                    if stocks.isEmpty {
+                        Label("Lista Akcje jest pusta. Najpierw dodaj spółkę w zakładce Akcje.",
+                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    } else if !entry.name.trimmingCharacters(in: .whitespaces).isEmpty && resolve(entry.name) == nil {
+                        Label("„\(entry.name)” nie jest na liście Akcje. Wybierz spółkę z listy.",
+                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                } else {
+                    TextField("Nazwa", text: $entry.name)
+                }
                 Picker("Waluta", selection: $entry.currency) {
                     ForEach(CashCurrency.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -309,7 +336,7 @@ private struct InvestmentIncomeEditor: View {
                 }.buttonStyle(.borderedProminent)
                     .disabled(Money.parse(amount) == nil || Money.parse(amount) == 0 ||
                         (entry.currency != .pln && !amountPLN.isEmpty && Money.parse(amountPLN) == nil) ||
-                        (entry.kind == .dividend && entry.account == nil))
+                        (entry.kind == .dividend && (entry.account == nil || resolve(entry.name) == nil)))
             }
         }.padding(24).frame(width: 670)
             .onAppear {
@@ -318,6 +345,10 @@ private struct InvestmentIncomeEditor: View {
                 if let date = entry.fxRateDate, let rate = entry.fxRateTenThousandthsPLN {
                     rateInfo = "Kurs NBP z \(date): \(CashRate.format(rate)) zł/\(entry.currency.rawValue)"
                 }
+            }
+            .onChange(of: entry.kind) { _, kind in
+                // Switching to a dividend drops a free-text name that is not a company from the list.
+                if kind == .dividend && resolve(entry.name) == nil { entry.name = "" }
             }
             .onChange(of: entry.date) { _, _ in clearRate() }
             .onChange(of: entry.currency) { _, _ in clearRate() }
@@ -335,6 +366,7 @@ private struct InvestmentIncomeEditor: View {
     }
 
     private func onSaveIfValid() -> Bool {
+        if entry.kind == .dividend, let company = resolve(entry.name) { entry.name = company.symbol }
         guard entry.isValid else { rateError = "Sprawdź datę, nazwę i przypisanie rachunku."; return false }
         onSave(entry)
         return true

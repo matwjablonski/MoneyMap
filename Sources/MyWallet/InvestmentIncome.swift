@@ -187,7 +187,13 @@ extension BudgetDocument {
 
     @discardableResult
     mutating func upsertInvestmentIncome(_ entry: InvestmentIncome) -> Bool {
-        guard entry.isValid else { return false }
+        // A new or renamed dividend must name a company from the Akcje list, so the entries can be tied
+        // to holdings. An existing entry keeps working unchanged (for example when its rate is refreshed).
+        let existing = allInvestmentIncome.first { $0.id == entry.id }
+        let sameCompany = existing.map { $0.kind == entry.kind && $0.name == entry.name } ?? false
+        guard entry.isValid,
+              entry.kind != .dividend || sameCompany || dividendCompany(named: entry.name) != nil
+        else { return false }
         if investmentIncomeEntries == nil { investmentIncomeEntries = [] }
         if let index = investmentIncomeEntries?.firstIndex(where: { $0.id == entry.id }) {
             investmentIncomeEntries?[index] = entry

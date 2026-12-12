@@ -110,6 +110,8 @@ private struct IncomeHistoricalFXClient: StockFXRateFetching {
         expectedDate: "2026-10-01", quote: quote))
     let dividend = InvestmentIncome(id: "test-dividend", date: "2026-10-01", kind: .dividend,
         name: "PEP", currency: .usd, amountCents: 65, account: .brokerage, platform: "Revolut")
+    #expect(store.upsertStockInstrument(StockInstrument(id: "pep", symbol: "PEP", name: "PepsiCo",
+                                                         pricePerShareTenThousandthPLN: 1_000_000)))
     let added = store.document.upsertInvestmentIncome(dividend)
     #expect(added)
     store.save()
@@ -124,4 +126,33 @@ private struct IncomeHistoricalFXClient: StockFXRateFetching {
     #expect(year.knownPLNCents == (beforeKnown ?? 0) + 260)
     await store.refreshInvestmentIncomeRate(id: dividend.id)
     #expect(store.document.allInvestmentIncome.first { $0.id == dividend.id }?.amountPLNCents == 260)
+}
+
+@Test func dividendEntriesMustNameACompanyFromTheStockListButLegacyEntriesKeepWorking() {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    let dividend = InvestmentIncome(id: "d", date: "2026-10-01", kind: .dividend, name: "PKO",
+                                    currency: .pln, amountCents: 100, account: .ike)
+    let rejectedUnknown = document.upsertInvestmentIncome(dividend)
+    #expect(!rejectedUnknown)
+    _ = document.upsertStockInstrument(StockInstrument(id: "pko", symbol: "PKO.WA", name: "PKO BP",
+                                                        pricePerShareTenThousandthPLN: 800_000))
+    let accepted = document.upsertInvestmentIncome(dividend)
+    #expect(accepted)
+    var typo = dividend; typo.name = "PKX"
+    let rejectedTypo = document.upsertInvestmentIncome(typo)
+    #expect(!rejectedTypo)
+    // Interest keeps a free-text name.
+    let interest = document.upsertInvestmentIncome(InvestmentIncome(id: "i", date: "2026-10-01", kind: .interest,
+        name: "Konto Premium", currency: .pln, amountCents: 100, account: nil))
+    #expect(interest)
+    // An older entry with an unknown name can still be updated without renaming it.
+    document.investmentIncomeEntries = [typo]
+    var refreshed = typo; refreshed.amountCents = 150
+    let keptWorking = document.upsertInvestmentIncome(refreshed)
+    #expect(keptWorking)
+    var renamed = typo; renamed.name = "Nieznana"
+    let rejectedRename = document.upsertInvestmentIncome(renamed)
+    #expect(!rejectedRename)
+    #expect(document.dividendCompany(named: "pko")?.id == "pko")
+    #expect(document.dividendCompany(named: "PKX") == nil)
 }
