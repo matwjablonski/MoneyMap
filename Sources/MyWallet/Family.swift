@@ -87,6 +87,18 @@ struct FamilyBalanceSnapshot {
                 name: "Polisa \(policy.policyNumber)", kind: .asset,
                 valueCents: policy.investment?.snapshot(on: asOf)?.guaranteedSurrenderCents))
         }
+        for account in document.allSavingsAccounts {
+            items.append(FamilyBalanceItem(id: "savings:\(account.id)",
+                name: "Konto oszczędnościowe · \(account.name)", kind: .asset, valueCents: account.balanceCents))
+        }
+        for deposit in document.allTermDeposits where deposit.isClosed != true {
+            items.append(FamilyBalanceItem(id: "deposit:\(deposit.id)",
+                name: "Lokata · \(deposit.name)", kind: .asset, valueCents: deposit.valueCents(on: asOf)))
+        }
+        for bond in document.allBondPositions {
+            items.append(FamilyBalanceItem(id: "bond:\(bond.id)",
+                name: "Obligacja · \(bond.name)", kind: .asset, valueCents: bond.currentValueCents))
+        }
         for loan in document.allLoans {
             items.append(FamilyBalanceItem(id: "loan:\(loan.id)", name: loan.name, kind: .liability,
                 valueCents: loan.balanceAnalysis().lastKnownBalance))

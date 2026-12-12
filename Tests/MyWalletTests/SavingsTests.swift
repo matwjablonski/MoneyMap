@@ -84,3 +84,65 @@ private func deposit(_ capitalization: DepositCapitalization = .yearly, rate: In
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
     #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allTermDeposits.isEmpty)
 }
+
+private func fullDocument() -> BudgetDocument {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    ok(document.upsertSavingsAccount(SavingsAccount(id: "a", name: "Konto", bank: "Bank",
+        balanceCents: 500_000, balanceDate: "2026-12-01")))
+    ok(document.upsertTermDeposit(deposit(.atMaturity, start: "2026-01-01", end: "2027-01-01")))
+    ok(document.upsertBondPosition(BondPosition(id: "b", name: "EDO0634", kind: .treasury, units: 10,
+        costCents: 100_000, currentValueCents: 107_140, valueDate: "2026-01-01")))
+    return document
+}
+
+@Test func overviewCountsSavingsDepositsAndBondsAsSeparateAssets() {
+    let asOf = day("2026-03-15")
+    let snapshot = OverviewFinanceSnapshot(document: fullDocument(), asOf: asOf)
+    let values = Dictionary(uniqueKeysWithValues: snapshot.assets.map { ($0.id, $0.valueCents) })
+    #expect(values["savings"] == 500_000)
+    #expect(values["deposits"] == 1_010_000)
+    #expect(values["bonds"] == 107_140)
+    #expect(snapshot.assetTotalCents == 1_617_140)
+    #expect(snapshot.staleBonds == ["EDO0634"])
+}
+
+@Test func closedDepositsLeaveTheOverviewAndFamilyBalances() {
+    var document = fullDocument()
+    var closed = document.allTermDeposits[0]
+    closed.isClosed = true
+    ok(document.upsertTermDeposit(closed))
+    let asOf = day("2026-03-15")
+    #expect(OverviewFinanceSnapshot(document: document, asOf: asOf).assets.contains { $0.id == "deposits" } == false)
+    #expect(!FamilyBalanceSnapshot(document: document, asOf: asOf).items.contains { $0.id == "deposit:d" })
+}
+
+@Test func familyTotalsMatchTheOverviewAndOwnershipSplitsTheNewAssets() {
+    var document = fullDocument()
+    let asOf = day("2026-03-15")
+    ok(document.upsertFamilyMember(FamilyMember(id: "m1", name: "Anna")))
+    ok(document.upsertFamilyMember(FamilyMember(id: "m2", name: "Jan")))
+    ok(document.setOwnership([OwnershipShare(memberID: "m1", basisPoints: 5_000),
+                              OwnershipShare(memberID: "m2", basisPoints: 5_000)], for: "savings:a"))
+    ok(document.setOwnership([OwnershipShare(memberID: "m1", basisPoints: 10_000)], for: "bond:b"))
+    let family = FamilyBalanceSnapshot(document: document, asOf: asOf)
+    #expect(family.assetTotalCents == OverviewFinanceSnapshot(document: document, asOf: asOf).assetTotalCents)
+    let anna = family.members.first { $0.id == "m1" }
+    let jan = family.members.first { $0.id == "m2" }
+    #expect(anna?.assetsCents == 250_000 + 107_140)
+    #expect(jan?.assetsCents == 250_000)
+    #expect(family.unassignedAssetsCents == 1_010_000)
+}
+
+@Test func newAssetClassesMapFromOverviewIdsAndCanHaveTargets() {
+    #expect(PortfolioAssetClass(overviewAssetID: "savings") == .savings)
+    #expect(PortfolioAssetClass(overviewAssetID: "deposits") == .deposits)
+    #expect(PortfolioAssetClass(overviewAssetID: "bonds") == .bonds)
+    var document = fullDocument()
+    ok(document.setPortfolioTargets([StockAllocationTarget(id: "savings", basisPoints: 3_000),
+                                     StockAllocationTarget(id: "deposits", basisPoints: 4_000),
+                                     StockAllocationTarget(id: "bonds", basisPoints: 3_000)],
+                                    dimension: .assetClass))
+    let rows = PortfolioAdvisor.advice(for: document, asOf: day("2027-01-01")).rows[.assetClass] ?? []
+    #expect(Set(rows.map(\.rawID)) == ["savings", "deposits", "bonds"])
+    #expect(rows.allSatisfy { $0.baseCents == 500_000 + 1_050_000 + 107_140 })
+}

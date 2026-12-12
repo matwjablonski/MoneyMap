@@ -26,6 +26,7 @@ struct OverviewFinanceSnapshot {
     let assetsWithoutQuote: [String]
     let insuranceWithoutGuarantee: [String]
     let propertiesWithoutValuation: [String]
+    let staleBonds: [String]
 
     init(document: BudgetDocument, asOf: Date = Date()) {
         var assets: [OverviewAsset] = []
@@ -106,6 +107,19 @@ struct OverviewFinanceSnapshot {
             assets.append(OverviewAsset(id: "real-estate", name: "Nieruchomości",
                                         valueCents: currentProperties.reduce(0, +)))
         }
+        let savings = document.allSavingsAccounts.reduce(0) { $0 + $1.balanceCents }
+        if savings > 0 {
+            assets.append(OverviewAsset(id: "savings", name: "Konta oszczędnościowe", valueCents: savings))
+        }
+        let deposits = document.allTermDeposits.reduce(0) { $0 + $1.valueCents(on: asOf) }
+        if deposits > 0 {
+            assets.append(OverviewAsset(id: "deposits", name: "Lokaty", valueCents: deposits))
+        }
+        let bonds = document.allBondPositions.reduce(0) { $0 + $1.currentValueCents }
+        if bonds > 0 {
+            assets.append(OverviewAsset(id: "bonds", name: "Obligacje", valueCents: bonds))
+        }
+        staleBonds = document.allBondPositions.filter { $0.currentValueCents > 0 && $0.isStale(asOf: asOf) }.map(\.name)
         propertiesWithoutValuation = document.allRealEstateProperties.filter {
             $0.latestValuation(on: asOf) == nil
         }.map(\.address)
@@ -238,6 +252,11 @@ struct OverviewFinanceView: View {
             }
             if !snapshot.insuranceWithoutGuarantee.isEmpty {
                 Label("Bez potwierdzonej kwoty wykupu: \(snapshot.insuranceWithoutGuarantee.joined(separator: ", ")). Uzupełnij warunki gwarancji w Ubezpieczeniach.",
+                      systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !snapshot.staleBonds.isEmpty {
+                Label("Nieaktualna wartość obligacji: \(snapshot.staleBonds.joined(separator: ", ")). Zaktualizuj ją w Oszczędnościach.",
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }

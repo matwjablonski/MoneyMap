@@ -1,7 +1,7 @@
 import Foundation
 
 enum PortfolioAssetClass: String, Codable, CaseIterable, Identifiable {
-    case stocks, crypto, gold, silver, cash, realEstate, insurance
+    case stocks, crypto, gold, silver, cash, savings, deposits, bonds, realEstate, insurance
 
     var id: String { rawValue }
     var title: String {
@@ -11,6 +11,9 @@ enum PortfolioAssetClass: String, Codable, CaseIterable, Identifiable {
         case .gold: return "Złoto"
         case .silver: return "Srebro"
         case .cash: return "Gotówka"
+        case .savings: return "Konta oszczędnościowe"
+        case .deposits: return "Lokaty"
+        case .bonds: return "Obligacje"
         case .realEstate: return "Nieruchomości"
         case .insurance: return "Ubezpieczenia (gwarantowany wykup)"
         }
@@ -24,6 +27,9 @@ enum PortfolioAssetClass: String, Codable, CaseIterable, Identifiable {
         case "crypto": self = .crypto
         case "cash", "broker-cash": self = .cash
         case "insurance": self = .insurance
+        case "savings": self = .savings
+        case "deposits": self = .deposits
+        case "bonds": self = .bonds
         case "real-estate": self = .realEstate
         default:
             guard id.hasPrefix("stocks-") else { return nil }
