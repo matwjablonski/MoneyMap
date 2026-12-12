@@ -150,6 +150,29 @@ struct InsuranceInvestment: Codable, Equatable {
         return InsuranceMath.roundedCents(Decimal(maturityBaseCents) + Decimal(bonus))
     }
 
+    /// Calendar span of contract year `year` ("yyyy-MM-dd"), from the start date plus whole years.
+    func yearPeriod(_ year: Int) -> (start: String, end: String)? {
+        guard year >= 1, let start = Self.date(startDate),
+              let from = Self.calendar.date(byAdding: .year, value: year - 1, to: start),
+              let next = Self.calendar.date(byAdding: .year, value: year, to: start),
+              let last = Self.calendar.date(byAdding: .day, value: -1, to: next) else { return nil }
+        return (Self.dateString(from), Self.dateString(last))
+    }
+
+    /// True once the last day of the contract has passed.
+    func hasEnded(on date: Date = Date()) -> Bool {
+        guard let end = Self.date(endDate),
+              let endExclusive = Self.calendar.date(byAdding: .day, value: 1, to: end) else { return false }
+        return date >= endExclusive
+    }
+
+    /// Whether the schedule row of `year` is already over. With no running contract year, a finished
+    /// contract has only past years and one that has not started has none.
+    func isPastYear(_ year: Int, on date: Date = Date()) -> Bool {
+        if let current = snapshot(on: date)?.currentYear { return year < current }
+        return hasEnded(on: date)
+    }
+
     func snapshot(on date: Date = Date()) -> InsuranceInvestmentSnapshot? {
         guard isValid, let start = Self.date(startDate), let end = Self.date(endDate),
               let endExclusive = Self.calendar.date(byAdding: .day, value: 1, to: end),

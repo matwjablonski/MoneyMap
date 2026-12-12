@@ -66,3 +66,19 @@ import Testing
     saving.kind = "Inwestycyjne"
     #expect(saving.displayedKind == nil)
 }
+
+@Test func scheduleYearsKnowTheirPeriodAndWhetherTheyArePast() throws {
+    let investment = InsuranceInvestment(startDate: "2024-03-01", endDate: "2029-02-28",
+                                         guaranteeBasis: .policyValue, years: [])
+    let april2026 = try #require(InsuranceInvestment.date("2026-04-15"))
+    #expect(investment.yearPeriod(1)?.start == "2024-03-01" && investment.yearPeriod(1)?.end == "2025-02-28")
+    #expect(investment.yearPeriod(3)?.start == "2026-03-01" && investment.yearPeriod(3)?.end == "2027-02-28")
+    #expect(investment.yearPeriod(0) == nil)
+    // Year 3 is the running one; 1 and 2 are past; 4 and 5 are still ahead.
+    #expect(investment.isPastYear(1, on: april2026) && investment.isPastYear(2, on: april2026))
+    #expect(!investment.isPastYear(3, on: april2026) && !investment.isPastYear(4, on: april2026))
+    // Before the start nothing is past; after the end everything is.
+    #expect(!investment.isPastYear(1, on: try #require(InsuranceInvestment.date("2023-12-01"))))
+    let later = try #require(InsuranceInvestment.date("2030-01-01"))
+    #expect(investment.hasEnded(on: later) && investment.isPastYear(5, on: later))
+}

@@ -18,6 +18,8 @@ struct InsuranceInvestmentSection: View {
     @State private var editingInvestment = false
     @State private var editingYear: InsuranceYearDraft?
     @State private var yearPendingDeletion: Int?
+    /// Rows the user opened or closed by hand; past years are closed and the rest open by default.
+    @State private var expandedYears: [Int: Bool] = [:]
 
     private var policy: InsurancePolicy? {
         store.document.allInsurancePolicies.first(where: { $0.id == policyID })
@@ -114,29 +116,7 @@ struct InsuranceInvestmentSection: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(investment.years.sorted { $0.year < $1.year }) { year in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("Rok \(year.year)").fontWeight(.semibold)
-                        Spacer()
-                        Button { editingYear = InsuranceYearDraft(originalYear: year.year, terms: year) } label: {
-                            Image(systemName: "pencil")
-                        }
-                        .accessibilityLabel("Edytuj rok \(year.year)")
-                        Button(role: .destructive) { yearPendingDeletion = year.year } label: {
-                            Image(systemName: "trash")
-                        }
-                        .accessibilityLabel("Usuń rok \(year.year)")
-                    }
-                    HStack {
-                        Text("Wykup bazowy \(Money.format(year.baseSurrenderCents))")
-                        Spacer(minLength: 8)
-                        Text("+ \(Money.format(year.monthlyIncreaseCents))/mies.")
-                        Spacer(minLength: 8)
-                        Text("Wpłata \(year.monthlyContributionCents.map(Money.format) ?? "brak danych")/mies.")
-                    }
-                }
-                .font(.caption)
-                .padding(.vertical, 4)
+                yearRow(year, investment: investment, currentYear: snapshot?.currentYear)
             }
             Text("Wartość polisy = bazowa wartość wykupu + powiększenie miesięczne × minione miesiące roku + skumulowana premia roczna × udział. Niegwarantowany zysk jest pokazywany osobno. Przyszłe premie i wpłaty wymagają danych z umowy.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -150,7 +130,10 @@ struct InsuranceInvestmentSection: View {
                 guard !terms.years.contains(where: { $0.year == updated.year }) else { return false }
                 terms.years.append(updated)
                 current.investment = terms
-                return store.upsertInsurancePolicy(current)
+                let saved = store.upsertInsurancePolicy(current)
+                // A year the user just changed stays visible even if it is a past one.
+                if saved { expandedYears[updated.year] = true }
+                return saved
             }
         }
         .confirmationDialog("Usunąć rok z harmonogramu?", isPresented: Binding(
@@ -168,6 +151,57 @@ struct InsuranceInvestmentSection: View {
                 yearPendingDeletion = nil
             }
         }
+    }
+
+    private func yearRow(_ year: InsuranceYearTerms, investment: InsuranceInvestment,
+                         currentYear: Int?) -> some View {
+        let isCurrent = year.year == currentYear
+        let isExpanded = expandedYears[year.year] ?? !investment.isPastYear(year.year)
+        let period = investment.yearPeriod(year.year)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Button { expandedYears[year.year] = !isExpanded } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right").frame(width: 14)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Zwiń rok \(year.year)" : "Rozwiń rok \(year.year)")
+                Text("Rok \(year.year)").fontWeight(isCurrent ? .bold : .semibold)
+                if isCurrent {
+                    Text("Bieżący rok").font(.caption2.bold())
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Color.accentColor, in: Capsule()).foregroundStyle(.white)
+                }
+                if let period {
+                    Text("\(period.start) – \(period.end)").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !isExpanded {
+                    Text("Wykup bazowy \(Money.format(year.baseSurrenderCents))").foregroundStyle(.secondary)
+                }
+                Button { editingYear = InsuranceYearDraft(originalYear: year.year, terms: year) } label: {
+                    Image(systemName: "pencil")
+                }
+                .accessibilityLabel("Edytuj rok \(year.year)")
+                Button(role: .destructive) { yearPendingDeletion = year.year } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel("Usuń rok \(year.year)")
+            }
+            if isExpanded {
+                HStack {
+                    Text("Wykup bazowy \(Money.format(year.baseSurrenderCents))")
+                    Spacer(minLength: 8)
+                    Text("+ \(Money.format(year.monthlyIncreaseCents))/mies.")
+                    Spacer(minLength: 8)
+                    Text("Wpłata \(year.monthlyContributionCents.map(Money.format) ?? "brak danych")/mies.")
+                }
+            }
+        }
+        .font(.caption)
+        .padding(.vertical, 6).padding(.horizontal, isCurrent ? 10 : 0)
+        .background(isCurrent ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isCurrent ? Color.accentColor.opacity(0.6) : Color.clear))
+        .accessibilityElement(children: .contain)
     }
 
     private func metric(_ title: String, _ amount: String) -> some View {
