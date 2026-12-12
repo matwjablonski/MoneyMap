@@ -13,6 +13,7 @@ enum Section: String, CaseIterable, Identifiable {
     case watchlist = "Obserwowane"
     case advice = "Podpowiedzi"
     case realEstate = "Nieruchomości"
+    case movables = "Majątek ruchomy"
     case cash = "Gotówka"
     case savings = "Oszczędności"
     case settings = "Ustawienia"
@@ -21,7 +22,7 @@ enum Section: String, CaseIterable, Identifiable {
         switch self {
         case .overview, .expenses, .income, .loans: return true
         case .netWorth, .liabilities, .insurance, .investments, .investmentIncome, .watchlist, .advice,
-             .realEstate, .cash, .savings, .settings: return false
+             .realEstate, .movables, .cash, .savings, .settings: return false
         }
     }
     var symbol: String {
@@ -38,6 +39,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .watchlist: return "bell.badge"
         case .advice: return "lightbulb"
         case .realEstate: return "house"
+        case .movables: return "car"
         case .cash: return "banknote"
         case .savings: return "percent"
         case .settings: return "gearshape"
@@ -139,6 +141,7 @@ struct BudgetView: View {
                                 case .watchlist: PriceWatchWorkspaceView(showAdvice: { section = .advice })
                                 case .advice: PortfolioAdviceWorkspaceView(showWatchlist: { section = .watchlist })
                                 case .realEstate: RealEstateWorkspaceView()
+                                case .movables: MovablesWorkspaceView()
                                 case .cash: CashWorkspaceView()
                                 case .savings: SavingsWorkspaceView()
                                 case .settings: FamilySettingsView()
@@ -309,6 +312,7 @@ struct BudgetView: View {
                                 showLoans: { section = .loans },
                                 showLiabilities: { section = .liabilities },
                                 showRealEstate: { section = .realEstate },
+                                showMovables: { section = .movables },
                                 showNetWorth: { section = .netWorth })
             Divider()
             Text("Budżet · \(selectedMonth)").font(.title2.bold())

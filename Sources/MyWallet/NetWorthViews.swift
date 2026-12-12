@@ -99,10 +99,10 @@ struct NetWorthWorkspaceView: View {
     private var coverage: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Zakres obliczeń").font(.headline)
-            Text("Uwzględniamy ostatnie zapisane wyceny nieruchomości, złoto, srebro, kryptowaluty, akcje i gotówkę z kursem, gwarantowany wykup polis inwestycyjnych, salda kredytów i pozostałych zobowiązań. Wyceny i salda mogą pochodzić z różnych dat.")
+            Text("Uwzględniamy ostatnie zapisane wyceny nieruchomości i majątku ruchomego, złoto, srebro, kryptowaluty, akcje i gotówkę z kursem, gwarantowany wykup polis inwestycyjnych, salda kredytów i pozostałych zobowiązań. Wyceny i salda mogą pochodzić z różnych dat.")
                 .foregroundStyle(.secondary)
             let missing = finance.assetsWithoutQuote + finance.insuranceWithoutGuarantee
-                + finance.propertiesWithoutValuation
+                + finance.propertiesWithoutValuation + finance.movablesWithoutValuation
             if !missing.isEmpty {
                 Label("Bez wyceny w wyniku: \(missing.joined(separator: ", ")).",
                       systemImage: "info.circle")

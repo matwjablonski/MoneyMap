@@ -26,6 +26,7 @@ struct OverviewFinanceSnapshot {
     let assetsWithoutQuote: [String]
     let insuranceWithoutGuarantee: [String]
     let propertiesWithoutValuation: [String]
+    let movablesWithoutValuation: [String]
     let staleBonds: [String]
 
     init(document: BudgetDocument, asOf: Date = Date()) {
@@ -107,6 +108,11 @@ struct OverviewFinanceSnapshot {
             assets.append(OverviewAsset(id: "real-estate", name: "Nieruchomości",
                                         valueCents: currentProperties.reduce(0, +)))
         }
+        let currentMovables = document.allMovableAssets.compactMap { $0.latestValuation(on: asOf)?.amountCents }
+        if !currentMovables.isEmpty {
+            assets.append(OverviewAsset(id: "movables", name: "Majątek ruchomy",
+                                        valueCents: currentMovables.reduce(0, +)))
+        }
         let savingsHeld = document.allSavingsAccounts.filter { $0.balanceCents > 0 }
         let savings = savingsHeld.compactMap { $0.valuePLNCents(in: document) }.reduce(0, +)
         if savings > 0 {
@@ -129,6 +135,9 @@ struct OverviewFinanceSnapshot {
         propertiesWithoutValuation = document.allRealEstateProperties.filter {
             $0.latestValuation(on: asOf) == nil
         }.map(\.address)
+        movablesWithoutValuation = document.allMovableAssets.filter {
+            $0.latestValuation(on: asOf) == nil
+        }.map(\.name)
         self.assets = assets
         self.assetsWithoutQuote = assetsWithoutQuote
         self.insuranceWithoutGuarantee = insuranceWithoutGuarantee
@@ -167,6 +176,7 @@ struct OverviewFinanceView: View {
     let showLoans: () -> Void
     let showLiabilities: () -> Void
     let showRealEstate: () -> Void
+    let showMovables: () -> Void
     let showNetWorth: () -> Void
 
     private var snapshot: OverviewFinanceSnapshot { OverviewFinanceSnapshot(document: document) }
@@ -194,7 +204,7 @@ struct OverviewFinanceView: View {
             }
             assetPanel
             liabilityPanel
-            Text("Zakres: aktywa obejmują złoto, srebro, kryptowaluty, akcje i gotówkę z zapisanym kursem, potwierdzony gwarantowany wykup polis oraz ostatnie zapisane wyceny nieruchomości. Niegwarantowany zysk i świadczenie na wypadek śmierci są poza sumą. Salda kredytów, planów spłaty i wyceny nieruchomości mogą pochodzić z różnych dat.")
+            Text("Zakres: aktywa obejmują złoto, srebro, kryptowaluty, akcje i gotówkę z zapisanym kursem, potwierdzony gwarantowany wykup polis oraz ostatnie zapisane wyceny nieruchomości i majątku ruchomego. Niegwarantowany zysk i świadczenie na wypadek śmierci są poza sumą. Salda kredytów, planów spłaty i wyceny nieruchomości oraz majątku ruchomego mogą pochodzić z różnych dat.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -223,9 +233,10 @@ struct OverviewFinanceView: View {
                 Button("Oszczędności", action: showSavings)
                 Button("Ubezpieczenia", action: showInsurance)
                 Button("Nieruchomości", action: showRealEstate)
+                Button("Majątek ruchomy", action: showMovables)
             }
             if snapshot.assets.isEmpty {
-                Text("Brak wycenionych aktywów. Dodaj kursy inwestycji lub wycenę nieruchomości.")
+                Text("Brak wycenionych aktywów. Dodaj kursy inwestycji lub wycenę nieruchomości albo majątku ruchomego.")
                     .foregroundStyle(.secondary)
             } else {
                 GeometryReader { proxy in
@@ -270,6 +281,11 @@ struct OverviewFinanceView: View {
             }
             if !snapshot.propertiesWithoutValuation.isEmpty {
                 Label("Bez zapisanej wyceny: \(snapshot.propertiesWithoutValuation.joined(separator: ", ")). Dodaj wycenę w Nieruchomościach.",
+                      systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !snapshot.movablesWithoutValuation.isEmpty {
+                Label("Bez zapisanej wyceny: \(snapshot.movablesWithoutValuation.joined(separator: ", ")). Dodaj wycenę w Majątku ruchomym.",
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
