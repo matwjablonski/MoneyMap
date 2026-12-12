@@ -183,6 +183,59 @@ struct LiabilityWorkspaceView: View {
                 case .plan: planPanel(liability)
                 }
             }
+            categoryPanel
+        }
+    }
+
+    @ViewBuilder private var categoryPanel: some View {
+        let categories = store.document.liabilityCategoryProgress
+        if !categories.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Kategorie zobowiązań").font(.title3.bold())
+                Text("Postęp liczy zmniejszenie długu po opłaceniu rat. Kredyty są uwzględnione w sumie na Przeglądzie, ale nie w tych kategoriach.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(categories) { category in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(category.title).font(.subheadline.bold())
+                                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                .help(category.title)
+                            Text(liabilityPercent(category.debtProgress)).monospacedDigit().fixedSize()
+                            Text("Pozostało \(Money.format(category.balanceCents))")
+                                .monospacedDigit().fixedSize()
+                        }
+                        Text("Spłacono \(Money.format(category.paidReductionCents)) z \(Money.format(category.openingBalanceCents)) długu")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ProgressView(value: category.debtProgress)
+                            .tint(.green)
+                            .accessibilityLabel("\(category.title): spłacono \(liabilityPercent(category.debtProgress)) długu; pozostało \(Money.format(category.balanceCents))")
+                        if !category.outstandingLiabilities.isEmpty {
+                            DisclosureGroup("Zobowiązania w kategorii (\(category.outstandingLiabilities.count))") {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(category.outstandingLiabilities) { liability in
+                                        HStack {
+                                            Text(liability.name)
+                                                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                                .help(liability.name)
+                                            Text(liabilityPercent(liability.debtProgress)).monospacedDigit().fixedSize()
+                                            Text("Pozostało \(Money.format(liability.balanceCents))")
+                                                .monospacedDigit().fixedSize()
+                                        }
+                                        .font(.caption)
+                                    }
+                                }
+                                .padding(.top, 8)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    .padding(14)
+                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 

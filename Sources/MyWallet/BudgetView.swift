@@ -315,28 +315,37 @@ struct BudgetView: View {
                 Button("Przychody") { section = .income }
                 Button("Edytuj rezerwę") { editingReserve = true }
             }
-            categoryPanel
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Porównanie z arkuszem").font(.title3.bold())
-                if let source = document.sourceTotals[selectedMonth] {
-                    Text("Suma zapisana w arkuszu: \(Money.format(source))")
-                    let difference = source - document.total(in: selectedMonth)
-                    if difference != 0 {
-                        Label("Różnica względem widocznych pozycji: \(Money.format(abs(difference))). \(difference > 0 ? "Arkusz zawiera wyższą sumę." : "Arkusz zawiera niższą sumę.")", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Label("Sumy są zgodne", systemImage: "checkmark.circle").foregroundStyle(.green)
-                    }
-                } else {
-                    Text("Brak sumy źródłowej dla tego miesiąca.").foregroundStyle(.secondary)
+            if let source = document.sourceTotals[selectedMonth], source != document.total(in: selectedMonth) {
+                Button { section = .expenses } label: {
+                    Label("Suma z arkusza różni się od widocznych pozycji o \(Money.format(abs(source - document.total(in: selectedMonth)))). Zobacz porównanie w Wydatkach.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
-                Text("Bilans wyliczamy z widocznych pozycji, dochodu i rezerwy. Puste komórki nie są wydatkiem.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
         }
+    }
+
+    private var sheetComparisonPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Porównanie z arkuszem").font(.title3.bold())
+            if let source = document.sourceTotals[selectedMonth] {
+                Text("Suma zapisana w arkuszu: \(Money.format(source))")
+                let difference = source - document.total(in: selectedMonth)
+                if difference != 0 {
+                    Label("Różnica względem widocznych pozycji: \(Money.format(abs(difference))). \(difference > 0 ? "Arkusz zawiera wyższą sumę." : "Arkusz zawiera niższą sumę.")", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else {
+                    Label("Sumy są zgodne", systemImage: "checkmark.circle").foregroundStyle(.green)
+                }
+            } else {
+                Text("Brak sumy źródłowej dla tego miesiąca.").foregroundStyle(.secondary)
+            }
+            Text("Bilans wyliczamy z widocznych pozycji, dochodu i rezerwy. Puste komórki nie są wydatkiem.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func metric(_ title: String, _ value: String, _ icon: String, _ color: Color) -> some View {
@@ -373,6 +382,7 @@ struct BudgetView: View {
             }
         }
         .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -429,6 +439,8 @@ struct BudgetView: View {
                 }
             }
             .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+            categoryPanel
+            sheetComparisonPanel
         }
     }
 

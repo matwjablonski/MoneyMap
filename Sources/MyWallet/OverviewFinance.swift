@@ -139,7 +139,6 @@ struct OverviewFinanceSnapshot {
 }
 
 struct OverviewFinanceView: View {
-    @State private var showsLiabilityDetails = false
     let document: BudgetDocument
     let showInvestments: () -> Void
     let showCash: () -> Void
@@ -155,12 +154,18 @@ struct OverviewFinanceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Majątek i zobowiązania").font(.title2.bold())
-                Text("Stan wycenionych aktywów i zapisanych zobowiązań · niezależnie od wybranego miesiąca")
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Majątek i zobowiązania").font(.title2.bold())
+                    Text("Stan wycenionych aktywów i zapisanych zobowiązań · niezależnie od wybranego miesiąca")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Wartość netto", action: showNetWorth)
             }
             HStack(spacing: 14) {
+                summary("Wartość netto rodziny", Money.format(family.netTotalCents),
+                        symbol: "scalemass.fill", color: family.netTotalCents < 0 ? .red : .blue)
                 summary("Wycenione aktywa", snapshot.assets.isEmpty ? "Brak wyceny" : Money.format(snapshot.assetTotalCents),
                         symbol: "chart.pie.fill", color: .green)
                 summary("Zobowiązania", snapshot.liabilities.isEmpty ? "Brak zobowiązań" : Money.format(snapshot.liabilityTotalCents),
@@ -168,7 +173,6 @@ struct OverviewFinanceView: View {
             }
             assetPanel
             liabilityPanel
-            familyPanel
             Text("Zakres: aktywa obejmują złoto, srebro, kryptowaluty, akcje i gotówkę z zapisanym kursem, potwierdzony gwarantowany wykup polis oraz ostatnie zapisane wyceny nieruchomości. Niegwarantowany zysk i świadczenie na wypadek śmierci są poza sumą. Salda kredytów, planów spłaty i wyceny nieruchomości mogą pochodzić z różnych dat.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -257,7 +261,6 @@ struct OverviewFinanceView: View {
             if snapshot.liabilities.isEmpty {
                 Text("Brak zapisanych zobowiązań.").foregroundStyle(.secondary)
             } else {
-                let sortedLiabilities = snapshot.outstandingLiabilities.sorted { $0.balanceCents > $1.balanceCents }
                 if snapshot.liabilityStartingTotalCents > 0 {
                     HStack {
                         Text("Spłata całego zadłużenia").font(.headline)
@@ -288,153 +291,13 @@ struct OverviewFinanceView: View {
                           systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if !document.allHouseholdLiabilities.isEmpty {
-                    liabilityCategoryPanel
-                }
-                if !sortedLiabilities.isEmpty {
-                    DisclosureGroup(isExpanded: $showsLiabilityDetails) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(sortedLiabilities) { liability in
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                        Text(liability.name).font(.subheadline.weight(.medium))
-                                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                            .help(liability.name)
-                                        Text(percent(liability.paidFraction))
-                                            .foregroundStyle(.secondary).monospacedDigit()
-                                        Text("Pozostało \(Money.format(liability.balanceCents))")
-                                            .font(.subheadline).monospacedDigit().fixedSize()
-                                    }
-                                    if liability.startingCents > 0 {
-                                        GeometryReader { proxy in
-                                            Capsule().fill(.orange.opacity(0.22))
-                                                .overlay(alignment: .leading) {
-                                                    Capsule().fill(.green)
-                                                        .frame(width: proxy.size.width * CGFloat(liability.paidFraction))
-                                                }
-                                        }
-                                        .frame(height: 6)
-                                    }
-                                    HStack(spacing: 8) {
-                                        Text("Spłacono \(Money.format(liability.paidCents)) z \(Money.format(liability.startingCents))")
-                                        Spacer(minLength: 8)
-                                        Text("Saldo z \(liability.asOfDate)\(liability.hasUnresolvedPayments ? " · niepełne dane o spłatach" : "")")
-                                    }
-                                    .font(.caption2).foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 9)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("\(liability.name): spłacono \(Money.format(liability.paidCents)) z \(Money.format(liability.startingCents)), \(percent(liability.paidFraction)); pozostało \(Money.format(liability.balanceCents)); saldo z \(liability.asOfDate)\(liability.hasUnresolvedPayments ? ", późniejsze spłaty bez pełnych danych" : "")")
-                                if liability.id != sortedLiabilities.last?.id {
-                                    Divider()
-                                }
-                            }
-                        }
-                        .padding(.top, 8)
-                    } label: {
-                        HStack {
-                            Text("Postęp poszczególnych długów").font(.subheadline.bold())
-                            Spacer()
-                            Text("Liczba: \(sortedLiabilities.count)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
             }
         }
         .overviewPanel()
-    }
-
-    private var liabilityCategoryPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Kategorie zobowiązań").font(.headline)
-            Text("Postęp liczy zmniejszenie długu po opłaceniu rat. Kredyty są uwzględnione w sumie powyżej, ale nie w tych kategoriach.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(document.liabilityCategoryProgress) { category in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(category.title).font(.subheadline.bold())
-                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            .help(category.title)
-                        Text(percent(category.debtProgress)).monospacedDigit().fixedSize()
-                        Text("Pozostało \(Money.format(category.balanceCents))")
-                            .monospacedDigit().fixedSize()
-                    }
-                    Text("Spłacono \(Money.format(category.paidReductionCents)) z \(Money.format(category.openingBalanceCents)) długu")
-                        .font(.caption).foregroundStyle(.secondary)
-                    ProgressView(value: category.debtProgress)
-                        .tint(.green)
-                        .accessibilityLabel("\(category.title): spłacono \(percent(category.debtProgress)) długu; pozostało \(Money.format(category.balanceCents))")
-                    if !category.outstandingLiabilities.isEmpty {
-                        DisclosureGroup("Zobowiązania w kategorii (\(category.outstandingLiabilities.count))") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(category.outstandingLiabilities) { liability in
-                                    HStack {
-                                        Text(liability.name)
-                                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                            .help(liability.name)
-                                        Text(percent(liability.debtProgress)).monospacedDigit().fixedSize()
-                                        Text("Pozostało \(Money.format(liability.balanceCents))")
-                                            .monospacedDigit().fixedSize()
-                                    }
-                                    .font(.caption)
-                                }
-                            }
-                            .padding(.top, 8)
-                        }
-                        .font(.caption)
-                    }
-                }
-                .padding(14)
-                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
-            }
-        }
     }
 
     private func percent(_ value: Double) -> String {
         value.formatted(.percent.precision(.fractionLength(1)).locale(Locale(identifier: "pl_PL")))
-    }
-
-    private var familyPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Wartość netto rodziny").font(.title3.bold())
-                Spacer()
-                Button("Szczegóły", action: showNetWorth)
-            }
-            Text("Łącznie: \(Money.format(family.netTotalCents))")
-                .font(.title3.bold())
-            if family.members.isEmpty {
-                Text("Dodaj osoby w Ustawieniach, a następnie przypisz im aktywa i zobowiązania.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(family.members) { member in
-                    HStack {
-                        Text(member.name).fontWeight(.medium)
-                        Spacer()
-                        Text("Aktywa \(Money.format(member.assetsCents))")
-                        Text("Długi \(Money.format(member.liabilitiesCents))")
-                        Text("Netto \(Money.format(member.netCents))").bold()
-                            .frame(minWidth: 140, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            if family.unassignedAssetsCents > 0 || family.unassignedLiabilitiesCents > 0 {
-                Divider()
-                HStack {
-                    Text("Nieprzypisane")
-                    Spacer()
-                    Text("Aktywa \(Money.format(family.unassignedAssetsCents))")
-                    Text("Długi \(Money.format(family.unassignedLiabilitiesCents))")
-                    Text("Netto \(Money.format(family.unassignedAssetsCents - family.unassignedLiabilitiesCents))")
-                        .bold().frame(minWidth: 140, alignment: .trailing)
-                }
-            }
-            Text("Wartości netto obejmują tylko wycenione aktywa i ostatnie znane salda kredytów. Brak kursu lub gwarantowanego wykupu wyklucza składnik z sumy.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .overviewPanel()
     }
 }
 
