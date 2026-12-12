@@ -60,6 +60,7 @@ struct BudgetDocument: Codable {
     var investmentIncomeEntries: [InvestmentIncome]? = nil
     var brokerCashAccounts: [BrokerCashAccount]? = nil
     var didImportInvestmentIncome: Bool? = nil
+    var priceWatches: [PriceWatch]? = nil
 
     mutating func migrateLegacyIncome() {
         guard incomeEntries == nil else { return }
