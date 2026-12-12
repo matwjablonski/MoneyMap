@@ -34,6 +34,7 @@ private struct PriceWatchStatus {
 
 struct PriceWatchWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
+    let showAdvice: () -> Void
     @State private var editing: PriceWatch?
     @State private var pendingDeletion: PriceWatch?
 
@@ -57,6 +58,7 @@ struct PriceWatchWorkspaceView: View {
                 }
                 .accessibilityLabel(store.isCheckingPriceWatches ? "Trwa sprawdzanie cen" : "Sprawdź teraz")
                 .disabled(watches.isEmpty || store.isCheckingPriceWatches)
+                Button("Podpowiedzi", action: showAdvice)
                 Button { Task { await store.sendTestPriceAlert() } } label: {
                     Label("Powiadomienie testowe", systemImage: "bell")
                 }
