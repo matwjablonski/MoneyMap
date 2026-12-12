@@ -38,15 +38,15 @@ struct BondPosition: Identifiable, Codable, Equatable {
 
     var gainCents: Int { currentValueCents - costCents }
 
-    func ageInDays(asOf date: Date = Date()) -> Int? {
+    func ageInDays(asOf date: Date = SavingsDates.today()) -> Int? {
         SavingsDates.date(valueDate).map { max(0, SavingsDates.days(from: $0, to: SavingsDates.startOfDay(date))) }
     }
 
-    func isStale(asOf date: Date = Date()) -> Bool {
+    func isStale(asOf date: Date = SavingsDates.today()) -> Bool {
         (ageInDays(asOf: date) ?? Int.max) > Self.staleAfterDays
     }
 
-    func isMatured(on date: Date = Date()) -> Bool {
+    func isMatured(on date: Date = SavingsDates.today()) -> Bool {
         guard let maturityDate, let end = SavingsDates.date(maturityDate) else { return false }
         return SavingsDates.startOfDay(date) >= end
     }

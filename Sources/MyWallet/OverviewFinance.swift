@@ -156,6 +156,7 @@ struct OverviewFinanceView: View {
     let document: BudgetDocument
     let showInvestments: () -> Void
     let showCash: () -> Void
+    let showSavings: () -> Void
     let showInsurance: () -> Void
     let showLoans: () -> Void
     let showLiabilities: () -> Void
@@ -213,6 +214,7 @@ struct OverviewFinanceView: View {
                 Spacer()
                 Button("Inwestycje", action: showInvestments)
                 Button("Gotówka", action: showCash)
+                Button("Oszczędności", action: showSavings)
                 Button("Ubezpieczenia", action: showInsurance)
                 Button("Nieruchomości", action: showRealEstate)
             }

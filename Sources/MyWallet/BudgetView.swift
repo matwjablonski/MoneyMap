@@ -14,13 +14,14 @@ enum Section: String, CaseIterable, Identifiable {
     case advice = "Podpowiedzi"
     case realEstate = "Nieruchomości"
     case cash = "Gotówka"
+    case savings = "Oszczędności"
     case settings = "Ustawienia"
     var id: String { rawValue }
     var usesMonth: Bool {
         switch self {
         case .overview, .expenses, .income, .loans: return true
         case .netWorth, .liabilities, .insurance, .investments, .investmentIncome, .watchlist, .advice,
-             .realEstate, .cash, .settings: return false
+             .realEstate, .cash, .savings, .settings: return false
         }
     }
     var symbol: String {
@@ -38,6 +39,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .advice: return "lightbulb"
         case .realEstate: return "house"
         case .cash: return "banknote"
+        case .savings: return "percent"
         case .settings: return "gearshape"
         }
     }
@@ -138,6 +140,7 @@ struct BudgetView: View {
                                 case .advice: PortfolioAdviceWorkspaceView(showWatchlist: { section = .watchlist })
                                 case .realEstate: RealEstateWorkspaceView()
                                 case .cash: CashWorkspaceView()
+                                case .savings: SavingsWorkspaceView()
                                 case .settings: FamilySettingsView()
                                 }
                             }
@@ -301,6 +304,7 @@ struct BudgetView: View {
             OverviewFinanceView(document: document,
                                 showInvestments: { section = .investments },
                                 showCash: { section = .cash },
+                                showSavings: { section = .savings },
                                 showInsurance: { section = .insurance },
                                 showLoans: { section = .loans },
                                 showLiabilities: { section = .liabilities },

@@ -31,7 +31,8 @@ private func deposit(_ capitalization: DepositCapitalization = .yearly, rate: In
 
 @Test func valueGrowsWithDaysAndIsCappedAtMaturityAndBeforeStart() {
     let item = deposit(.atMaturity)
-    #expect(item.valueCents(on: day("2025-12-01")) == 1_000_000)
+    #expect(item.valueCents(on: day("2025-12-01")) == 0)
+    #expect(item.valueCents(on: day("2026-01-01")) == 1_000_000)
     // 73 days at 5% on 10 000 zł = 100 zł.
     #expect(item.valueCents(on: day("2026-03-15")) == 1_010_000)
     #expect(item.valueCents(on: day("2030-01-01")) == 1_050_000)
@@ -145,4 +146,21 @@ private func fullDocument() -> BudgetDocument {
     let rows = PortfolioAdvisor.advice(for: document, asOf: day("2027-01-01")).rows[.assetClass] ?? []
     #expect(Set(rows.map(\.rawID)) == ["savings", "deposits", "bonds"])
     #expect(rows.allSatisfy { $0.baseCents == 500_000 + 1_050_000 + 107_140 })
+}
+
+@Test func monthEndStartsDoNotSkipOrDoubleCapitalizationPeriods() {
+    let item = deposit(.monthly, start: "2026-01-31", end: "2026-04-30")
+    // Periods end on Feb 28, Mar 31, Apr 30 (28 + 31 + 30 days).
+    let expected = 1_000_000.0 * (1 + 0.05 * 28 / 365) * (1 + 0.05 * 31 / 365) * (1 + 0.05 * 30 / 365)
+    #expect(abs(Double(item.valueAtMaturityCents) - expected) <= 1)
+}
+
+@Test func leapYearSpanPaysForTheExtraDayAndDepositsBeyondFiftyYearsAreRejected() {
+    #expect(deposit(.atMaturity, start: "2027-03-01", end: "2028-03-01").valueAtMaturityCents == 1_050_137)
+    #expect(!deposit(.monthly, start: "2026-01-01", end: "9999-01-01").isValid)
+}
+
+@Test func depositsStartingInTheFutureAreNotYetCounted() {
+    #expect(deposit().status(on: day("2025-12-31")) == .upcoming)
+    #expect(deposit().valueCents(on: day("2025-12-31")) == 0)
 }

@@ -28,6 +28,12 @@ enum SavingsDates {
         calendar.date(byAdding: .month, value: months, to: date) ?? date
     }
 
+    /// Today's local calendar day, expressed as UTC midnight like every other date here.
+    static func today() -> Date {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return calendar.date(from: parts) ?? Date()
+    }
+
     static func startOfDay(_ date: Date) -> Date {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return calendar.date(from: parts) ?? date
@@ -106,11 +112,11 @@ struct TermDeposit: Identifiable, Codable, Equatable {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               principalCents > 0, (0...10_000).contains(annualRateBasisPoints),
               let start = SavingsDates.date(startDate), let end = SavingsDates.date(endDate),
-              start < end else { return false }
+              start < end, end <= SavingsDates.adding(months: 600, to: start) else { return false }
         return true
     }
 
-    func status(on date: Date = Date()) -> DepositStatus {
+    func status(on date: Date = SavingsDates.today()) -> DepositStatus {
         if isClosed == true { return .closed }
         guard let start = SavingsDates.date(startDate), let end = SavingsDates.date(endDate) else { return .closed }
         let day = SavingsDates.startOfDay(date)
@@ -120,10 +126,13 @@ struct TermDeposit: Identifiable, Codable, Equatable {
 
     /// Gross value (before tax) on `date`: principal plus accrued interest, with the interest
     /// capitalised at each full period. Capped at the maturity date; a closed deposit is worth 0.
-    func valueCents(on date: Date = Date()) -> Int {
+    func valueCents(on date: Date = SavingsDates.today()) -> Int {
         guard isValid, isClosed != true,
               let start = SavingsDates.date(startDate), let end = SavingsDates.date(endDate) else { return 0 }
-        let target = min(max(SavingsDates.startOfDay(date), start), end)
+        let day = SavingsDates.startOfDay(date)
+        // Before the start the money is still elsewhere (cash or an account), so do not count it twice.
+        if day < start { return 0 }
+        let target = min(day, end)
         return Self.round(accrued(from: start, to: target))
     }
 
