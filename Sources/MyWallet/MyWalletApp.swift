@@ -26,7 +26,10 @@ struct MyWalletApp: App {
             BudgetView()
                 .environmentObject(store)
                 .frame(minWidth: 920, minHeight: 650)
-                .onAppear { appDelegate.store = store }
+                .onAppear {
+                    appDelegate.store = store
+                    store.startPriceWatchMonitoring()
+                }
         }
         .windowStyle(.titleBar)
     }

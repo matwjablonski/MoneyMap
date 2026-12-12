@@ -47,6 +47,15 @@ final class BudgetStore: ObservableObject {
     @Published var stockPriceErrors: [String: String] = [:]
     @Published var refreshingInvestmentIncomeRateIDs: Set<String> = []
     @Published var investmentIncomeRateErrors: [String: String] = [:]
+    @Published var priceWatchErrors: [String: String] = [:]
+    @Published var isCheckingPriceWatches = false
+    @Published var priceWatchLastChecked: Date?
+    @Published var priceAlertAuthorization: PriceAlertAuthorization = .unknown
+    let priceAlertNotifier: any PriceAlertNotifying
+    var priceWatchTask: Task<Void, Never>?
+    var priceWatchWakeObserver: NSObjectProtocol?
+    var priceWatchSleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+    var priceWatchClock: () -> Date = Date.init
 
     private var fileURL: URL
     private var scopedFolder: ScopedBudgetFolder?
@@ -86,7 +95,9 @@ final class BudgetStore: ObservableObject {
          stockFXRateClient: any StockFXRateFetching = NBPStockFXClient(),
          privateDataDirectory: URL? = nil, scopedFolder: ScopedBudgetFolder? = nil,
          localBackupDirectory: URL? = nil, localBudgetURL: URL? = nil,
-         defaultBudgetURL: URL? = nil, preloadedData: Data? = nil) {
+         defaultBudgetURL: URL? = nil, preloadedData: Data? = nil,
+         priceAlertNotifier: (any PriceAlertNotifying)? = nil) {
+        self.priceAlertNotifier = priceAlertNotifier ?? SystemPriceAlertNotifier()
         self.goldPriceClient = goldPriceClient
         self.silverPriceClient = silverPriceClient
         self.cryptoPriceClient = cryptoPriceClient
