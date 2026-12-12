@@ -133,6 +133,10 @@ struct PortfolioAdviceWorkspaceView: View {
             ForEach(suggestion.accountNotes, id: \.self) { note in
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }
+            if let dividendNote = suggestion.dividendNote {
+                Label(dividendNote, systemImage: "banknote")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

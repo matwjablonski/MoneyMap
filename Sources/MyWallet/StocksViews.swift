@@ -39,6 +39,9 @@ struct StockWorkspaceView: View {
         store.document.allStockPositions.filter { $0.account == account && $0.remainingShares > 0
             && $0.pricePerShareTenThousandthPLN > 0 }.reduce(0) { $0 + $1.valueCents }
     }
+    private var dividendForecast: Int {
+        store.document.forecastAnnualDividendsCents(account: account)
+    }
     private var hasPricedPositions: Bool {
         store.document.allStockPositions.contains { $0.account == account && $0.remainingShares > 0
             && $0.pricePerShareTenThousandthPLN > 0 }
@@ -77,6 +80,11 @@ struct StockWorkspaceView: View {
                     .fontWeight(.semibold)
             }
             .foregroundStyle(.secondary)
+            if dividendForecast > 0 {
+                Label("Prognozowane dywidendy na \(account.title): ok. \(Money.format(dividendForecast)) rocznie brutto (ekstrapolacja ostatnich 12 miesięcy, przed podatkiem)",
+                      systemImage: "banknote")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if let progress = store.stockPriceProgress {
                 HStack { ProgressView().controlSize(.small); Text(progress) }
                     .foregroundStyle(.secondary)
@@ -160,6 +168,14 @@ struct StockWorkspaceView: View {
                             Text(instrument.name)
                             Text(stockClassification(instrument))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let dividend = DividendAnalyzer.summary(for: instrument) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: dividend.status == .none ? "minus.circle" : "banknote")
+                                        .foregroundStyle(DividendFormat.color(for: dividend.status))
+                                    Text(dividend.badgeText).foregroundStyle(.secondary)
+                                }
+                                .font(.caption)
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Text("\(StockShares.format(shares)) szt.")
                             .monospacedDigit().frame(width: 130, alignment: .trailing)
@@ -198,6 +214,13 @@ struct StockWorkspaceView: View {
                 Text("Pozostało: \(StockShares.format(position?.remainingShares ?? 0))")
             }
             .font(.headline)
+            Label(DividendFormat.detail(DividendAnalyzer.summary(for: instrument), instrument: instrument,
+                                        heldValueCents: position?.valueCents ?? 0),
+                  systemImage: "banknote")
+                .font(.callout).foregroundStyle(.secondary)
+            DividendYearsPanel(report: store.document.dividendReport(for: instrument, account: account),
+                               instrument: instrument, account: account,
+                               pays: DividendAnalyzer.summary(for: instrument)?.status == .pays)
             if let position, !position.platformHoldings.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Stan według platformy").font(.subheadline.bold())

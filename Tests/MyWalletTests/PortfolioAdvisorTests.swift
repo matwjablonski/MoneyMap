@@ -198,3 +198,22 @@ private func portfolio(techTarget: Int = 2_000, applePrice: Int = 1_000_000) -> 
     // Totals still use the whole portfolio, including unwatched holdings.
     #expect(advice.rows[.sector]?.first { $0.rawID == "technology" }?.valueCents == 150_000)
 }
+
+@Test func suggestionsCarryTheDividendInformationButItDoesNotChangeTheVerdict() throws {
+    var document = portfolio()
+    let withoutData = PortfolioAdvisor.advice(for: document).suggestions[0]
+    #expect(withoutData.dividendNote?.contains("brak danych") == true)
+    var apple = try #require(document.allStockInstruments.first { $0.id == "aapl" })
+    apple.quotePriceTenThousandthCurrencyUnits = 1_000_000
+    let recent = SavingsDates.text(SavingsDates.adding(days: -30, to: SavingsDates.today()))
+    apple.dividends = DividendHistory(payments: [DividendPayment(date: recent, amountTenThousandths: 20_000)],
+                                      fetchedAt: "2026-12-12T00:00:00Z")
+    ok(document.upsertStockInstrument(apple))
+    let withData = PortfolioAdvisor.advice(for: document).suggestions[0]
+    #expect(withData.verdict == withoutData.verdict && withData.score == withoutData.score)
+    #expect(withData.dividendNote?.contains("stopa dywidendy 2,0% rocznie, brutto") == true)
+    #expect(withData.dividendNote?.contains("prognoza ok.") == true)
+    apple.dividends = DividendHistory(payments: [], fetchedAt: "2026-12-12T00:00:00Z")
+    ok(document.upsertStockInstrument(apple))
+    #expect(PortfolioAdvisor.advice(for: document).suggestions[0].dividendNote?.contains("Nie wypłaca") == true)
+}

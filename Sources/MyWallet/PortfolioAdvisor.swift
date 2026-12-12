@@ -63,6 +63,7 @@ struct PortfolioSuggestion: Identifiable, Equatable {
     let reasons: [String]
     let accountNotes: [String]
     let score: Int
+    var dividendNote: String? = nil
 }
 
 struct PortfolioAdvice {
@@ -218,8 +219,17 @@ enum PortfolioAdvisor {
                 }
             }
             let score = under.reduce(0) { $0 + ($1.deviationBasisPoints ?? 0) } + (signal?.discountBasisPoints ?? 0)
+            var dividendNote: String?
+            if asset.kind == .stock, let instrument {
+                let held = document.allStockPositions.filter {
+                    $0.instrumentID == instrument.id && $0.remainingShares > 0 && $0.pricePerShareTenThousandthPLN > 0
+                }.reduce(0) { $0 + $1.valueCents }
+                dividendNote = DividendFormat.detail(DividendAnalyzer.summary(for: instrument, asOf: asOf),
+                                                     instrument: instrument, heldValueCents: held)
+            }
             advice.suggestions.append(PortfolioSuggestion(id: "\(asset.id)", name: asset.name, kind: asset.kind,
-                verdict: verdict, reasons: reasons, accountNotes: accountNotes, score: score))
+                verdict: verdict, reasons: reasons, accountNotes: accountNotes, score: score,
+                dividendNote: dividendNote))
         }
         advice.suggestions.sort {
             $0.verdict != $1.verdict ? $0.verdict < $1.verdict
