@@ -113,6 +113,9 @@ struct MovablesWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(asset.name).font(.title3.bold())
                     Text(asset.category.title).foregroundStyle(.secondary)
+                    if !identifiers(asset).isEmpty {
+                        Text(identifiers(asset)).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button { editedAsset = asset } label: { Image(systemName: "pencil") }
@@ -167,6 +170,17 @@ struct MovablesWorkspaceView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private func identifiers(_ asset: MovableAsset) -> String {
+        var parts: [String] = []
+        if let value = asset.serialNumber, !value.isEmpty { parts.append("Nr seryjny: \(value)") }
+        if let value = asset.vin, !value.isEmpty { parts.append("VIN: \(value)") }
+        if let value = asset.registrationNumber, !value.isEmpty { parts.append("Rejestracja: \(value)") }
+        if let km = asset.mileageKm {
+            parts.append("Przebieg: \(km.formatted(.number.locale(Locale(identifier: "pl_PL")))) km")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func changeText(_ asset: MovableAsset) -> String {
         guard let cents = asset.changeSincePurchaseCents(),
               let fraction = asset.changeSincePurchaseFraction() else { return "—" }
@@ -192,7 +206,11 @@ private struct MovableAssetEditor: View {
     @State private var category: MovableCategory
     @State private var purchaseDate: Date
     @State private var purchaseValue: String
-    @State private var error = false
+    @State private var serialNumber: String
+    @State private var vin: String
+    @State private var registrationNumber: String
+    @State private var mileage: String
+    @State private var errorMessage: String?
 
     init(asset: MovableAsset, onSave: @escaping (MovableAsset) -> Bool) {
         self.asset = asset
@@ -201,6 +219,23 @@ private struct MovableAssetEditor: View {
         _category = State(initialValue: asset.category)
         _purchaseDate = State(initialValue: MovableDay.date(asset.purchaseDate))
         _purchaseValue = State(initialValue: movableAmountInput(asset.purchaseValueCents))
+        _serialNumber = State(initialValue: asset.serialNumber ?? "")
+        _vin = State(initialValue: asset.vin ?? "")
+        _registrationNumber = State(initialValue: asset.registrationNumber ?? "")
+        _mileage = State(initialValue: asset.mileageKm.map(String.init) ?? "")
+    }
+
+    private static func message(for asset: MovableAsset) -> String {
+        if asset.name.isEmpty { return "Podaj nazwę." }
+        switch asset.category {
+        case .car:
+            if asset.vin == nil { return "Podaj VIN samochodu." }
+            if asset.registrationNumber == nil { return "Podaj numer rejestracyjny samochodu." }
+        case .computer:
+            if asset.serialNumber == nil { return "Podaj numer seryjny komputera." }
+        case .other: break
+        }
+        return "Sprawdź nazwę, datę i wartość zakupu."
     }
 
     var body: some View {
@@ -213,22 +248,50 @@ private struct MovableAssetEditor: View {
                 }
                 DatePicker("Data zakupu", selection: $purchaseDate, in: ...Date(), displayedComponents: .date)
                 TextField("Wartość w dniu zakupu (zł)", text: $purchaseValue)
+                switch category {
+                case .car:
+                    TextField("VIN", text: $vin)
+                    TextField("Numer rejestracyjny", text: $registrationNumber)
+                    TextField("Aktualny przebieg (km, opcjonalnie)", text: $mileage)
+                case .computer:
+                    TextField("Numer seryjny", text: $serialNumber)
+                case .other:
+                    TextField("Numer seryjny (opcjonalnie)", text: $serialNumber)
+                }
             }
-            .frame(height: 180)
+            .frame(height: category == .car ? 280 : 220)
             Text("Wyceny dodasz po zapisaniu pozycji. Kwoty wpisuj bez separatorów tysięcy.")
                 .font(.caption).foregroundStyle(.secondary)
-            if error { Text("Sprawdź nazwę, datę zakupu i dodatnią wartość zakupu.").foregroundStyle(.red) }
+            if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }
                 Button("Zapisz") {
-                    guard let value = Money.parse(purchaseValue) else { error = true; return }
+                    guard let value = Money.parse(purchaseValue), value > 0 else {
+                        errorMessage = "Podaj dodatnią wartość zakupu."
+                        return
+                    }
                     var updated = asset
                     updated.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     updated.category = category
                     updated.purchaseDate = MovableDay.string(purchaseDate)
                     updated.purchaseValueCents = value
-                    if onSave(updated) { dismiss() } else { error = true }
+                    updated.serialNumber = serialNumber
+                    updated.vin = vin
+                    updated.registrationNumber = registrationNumber
+                    let mileageText = mileage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if category == .car, !mileageText.isEmpty {
+                        guard let km = MovableAsset.parseMileage(mileageText) else {
+                            errorMessage = "Przebieg wpisz jako liczbę kilometrów, np. 85000."
+                            return
+                        }
+                        updated.mileageKm = km
+                    } else {
+                        updated.mileageKm = nil
+                    }
+                    updated = updated.normalized()
+                    guard updated.isValid else { errorMessage = Self.message(for: updated); return }
+                    if onSave(updated) { dismiss() } else { errorMessage = "Nie udało się zapisać pozycji." }
                 }
                 .buttonStyle(.borderedProminent)
             }
