@@ -81,6 +81,9 @@ final class BudgetStore: ObservableObject {
     let stockMarketPriceClient: any StockMarketPriceFetching
     let stockFXRateClient: any StockFXRateFetching
     var stockPriceRevisions: [String: Int] = [:]
+    /// In-flight dividend downloads and the time of the last failed one, per instrument.
+    var dividendRefreshTasks: [String: Task<Void, Never>] = [:]
+    var dividendFailures: [String: Date] = [:]
     var attemptedAutomaticGoldPrice = false
     var attemptedAutomaticSilverPrice = false
     var goldPriceRevision = 0

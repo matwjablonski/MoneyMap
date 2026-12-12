@@ -53,6 +53,14 @@ enum StockMarketPriceError: LocalizedError {
 
 protocol StockMarketPriceFetching {
     func fetchQuote(symbol: String) async throws -> StockMarketQuote
+    /// The company's whole dividend history, oldest first.
+    func fetchDividends(symbol: String) async throws -> [DividendPayment]
+}
+
+extension StockMarketPriceFetching {
+    func fetchDividends(symbol: String) async throws -> [DividendPayment] {
+        throw StockMarketPriceError.unavailable
+    }
 }
 
 struct YahooStockMarketPriceClient: StockMarketPriceFetching {
@@ -73,9 +81,63 @@ struct YahooStockMarketPriceClient: StockMarketPriceFetching {
         let chart: Chart
     }
 
+    private struct DividendResponse: Decodable {
+        struct Chart: Decodable {
+            struct Result: Decodable {
+                struct Events: Decodable {
+                    struct Dividend: Decodable {
+                        let amount: Decimal
+                        let date: Int
+                    }
+                    let dividends: [String: Dividend]?
+                }
+                let events: Events?
+            }
+            let result: [Result]?
+        }
+        let chart: Chart
+    }
+
     private let session: URLSession
 
     init(session: URLSession = .shared) { self.session = session }
+
+    func fetchDividends(symbol: String) async throws -> [DividendPayment] {
+        guard let url = Self.dividendsURL(symbol: symbol) else { throw StockMarketPriceError.invalidSymbol }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw StockMarketPriceError.invalidQuote }
+        if http.statusCode == 404 { throw StockMarketPriceError.unavailable }
+        guard http.statusCode == 200 else { throw StockMarketPriceError.httpStatus(http.statusCode) }
+        return try Self.decodeDividends(data)
+    }
+
+    static func dividendsURL(symbol: String) -> URL? {
+        guard let quoteURL = url(symbol: symbol) else { return nil }
+        return URL(string: quoteURL.absoluteString.replacingOccurrences(
+            of: "range=5d&interval=1d", with: "range=max&interval=3mo&events=div"))
+    }
+
+    /// A missing `events` block means a company that paid nothing, so it decodes to an empty list;
+    /// a response without a chart result is an error and must not wipe stored history.
+    static func decodeDividends(_ data: Data) throws -> [DividendPayment] {
+        guard let response = try? JSONDecoder().decode(DividendResponse.self, from: data),
+              let result = response.chart.result?.first else { throw StockMarketPriceError.unavailable }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return (result.events?.dividends ?? [:]).values.compactMap { dividend in
+            var scaled = dividend.amount * 10_000
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &scaled, 0, .plain)
+            let amount = NSDecimalNumber(decimal: rounded).intValue
+            guard amount > 0 else { return nil }
+            let date = Date(timeIntervalSince1970: TimeInterval(dividend.date))
+            return DividendPayment(date: SavingsDates.text(calendar.startOfDay(for: date)),
+                                   amountTenThousandths: amount)
+        }.sorted { $0.date < $1.date }
+    }
 
     func fetchQuote(symbol: String) async throws -> StockMarketQuote {
         guard let url = Self.url(symbol: symbol) else { throw StockMarketPriceError.invalidSymbol }

@@ -24,6 +24,10 @@ enum SavingsDates {
         calendar.dateComponents([.day], from: start, to: end).day ?? 0
     }
 
+    static func adding(days: Int, to date: Date) -> Date {
+        calendar.date(byAdding: .day, value: days, to: date) ?? date
+    }
+
     static func adding(months: Int, to date: Date) -> Date {
         calendar.date(byAdding: .month, value: months, to: date) ?? date
     }

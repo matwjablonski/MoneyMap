@@ -147,6 +147,7 @@ struct StockInstrument: Identifiable, Codable, Equatable {
     var quoteTimestamp: String? = nil
     var quoteExchange: String? = nil
     var exchangeRateDate: String? = nil
+    var dividends: DividendHistory? = nil
 }
 
 struct StockPosition: Identifiable, Codable, Equatable {
@@ -378,11 +379,14 @@ extension BudgetDocument {
             if stockInstruments?[index].symbol != symbol {
                 normalized.pricePerShareTenThousandthPLN = 0
                 normalized.clearQuoteDetails()
+                normalized.dividends = nil
             } else if stockInstruments?[index].quoteSymbol != normalized.quoteSymbol {
                 if stockInstruments?[index].quoteTimestamp != nil {
                     normalized.pricePerShareTenThousandthPLN = 0
                 }
                 normalized.clearQuoteDetails()
+                // Dividends belong to the quoted company, so they go when the symbol does.
+                normalized.dividends = nil
             }
             stockInstruments?[index] = normalized
         } else {

@@ -136,10 +136,54 @@ extension BudgetStore {
             guard document.upsertStockInstrument(updated) else { return }
             stockPriceRevisions[id, default: 0] += 1
             save()
+            startDividendRefresh(instrumentID: id, lookup: lookup)
         } catch {
             guard stockPriceRevisions[id, default: 0] == revision else { return }
             stockPriceErrors[id] = "\(error.localizedDescription)"
         }
+    }
+
+    /// Dividend history changes rarely, so it is downloaded at most once a day per instrument.
+    /// A failure leaves the stored history untouched and never affects the price.
+    /// Runs in the background so a slow dividend service never delays prices or price alerts.
+    func startDividendRefresh(instrumentID id: String, lookup: String) {
+        guard dividendRefreshTasks[id] == nil else { return }
+        dividendRefreshTasks[id] = Task { [weak self] in
+            await self?.refreshDividendsIfNeeded(instrumentID: id, lookup: lookup)
+            self?.dividendRefreshTasks.removeValue(forKey: id)
+        }
+    }
+
+    func waitForDividendRefreshes() async {
+        for task in Array(dividendRefreshTasks.values) { await task.value }
+    }
+
+    func refreshDividendsIfNeeded(instrumentID id: String, lookup: String) async {
+        guard let instrument = document.allStockInstruments.first(where: { $0.id == id }) else { return }
+        // A stored time in the future (clock moved back) counts as stale.
+        if let fetched = instrument.dividends?.fetchedAt,
+           instrument.dividends?.isComplete == true,
+           let date = ISO8601DateFormatter().date(from: fetched) {
+            let age = Date().timeIntervalSince(date)
+            if age >= 0 && age < 24 * 60 * 60 { return }
+        }
+        if let failed = dividendFailures[id], Date().timeIntervalSince(failed) < 6 * 60 * 60 { return }
+        guard let payments = try? await stockMarketPriceClient.fetchDividends(symbol: lookup) else {
+            dividendFailures[id] = Date()
+            return
+        }
+        guard var current = document.allStockInstruments.first(where: { $0.id == id }),
+              (current.quoteSymbol ?? current.symbol).trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(lookup) == .orderedSame else { return }
+        dividendFailures.removeValue(forKey: id)
+        // An empty answer for a company with stored payments is more likely a degraded response than
+        // a real stop; keep the stored payments (a real stop still shows once they age out).
+        let kept = payments.isEmpty ? (current.dividends?.payments ?? []) : payments
+        current.dividends = DividendHistory(payments: kept,
+                                            fetchedAt: ISO8601DateFormatter().string(from: Date()),
+                                            isComplete: true)
+        guard document.upsertStockInstrument(current) else { return }
+        save()
     }
 
     func setCryptoPrice(id: String, priceUnits: Int) -> Bool {
