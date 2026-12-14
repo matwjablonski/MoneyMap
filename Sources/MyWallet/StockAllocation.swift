@@ -117,6 +117,7 @@ struct StockAllocationSnapshot {
     let totalValueCents: Int
     let excludedSymbols: [String]
     let ownedPositionCount: Int
+    let concentration: StockConcentration
 
     /// A nil account takes the positions of all accounts together.
     init(document: BudgetDocument, account: StockAccount?) {
@@ -131,6 +132,7 @@ struct StockAllocationSnapshot {
         var countryCompanies: [String: Set<String>] = [:]
         var excluded: [String] = []
         var total = 0
+        var companies: [String: StockConcentration.Holding] = [:]
 
         for position in owned {
             let instrument = position.instrumentID.flatMap { instruments[$0] }
@@ -146,7 +148,11 @@ struct StockAllocationSnapshot {
             sectorValues[sector, default: 0] += position.valueCents
             countryValues[country, default: 0] += position.valueCents
             total += position.valueCents
+            companies[companyKey] = StockConcentration.Holding(
+                id: companyKey, symbol: instrument?.symbol ?? position.symbol,
+                valueCents: (companies[companyKey]?.valueCents ?? 0) + position.valueCents)
         }
+        concentration = StockConcentration(holdings: Array(companies.values))
 
         sectorSlices = Self.slices(sectorValues, companies: sectorCompanies)
         countrySlices = Self.slices(countryValues, companies: countryCompanies)

@@ -51,6 +51,7 @@ struct StockAllocationView: View {
                                     : "Na tym rachunku nie ma jeszcze posiadanych akcji.")
                     .foregroundStyle(.secondary)
             }
+            concentrationPanel
             allocationPanel("Według sektorów", slices: snapshot.sectorSlices,
                             dimension: .sector, label: sectorLabel)
             deviationPanel
@@ -102,6 +103,121 @@ struct StockAllocationView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var concentrationPanel: some View {
+        let concentration = snapshot.concentration
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Koncentracja kapitału").font(.headline)
+            if concentration.companyCount == 0 {
+                Text(snapshot.ownedPositionCount == 0
+                     ? (account == nil ? "Nie ma posiadanych akcji." : "Na tym rachunku nie ma posiadanych akcji.")
+                     : "Brak wycenionych pozycji. Uzupełnij kursy, aby zobaczyć koncentrację.")
+                    .foregroundStyle(.secondary)
+            } else {
+                concentrationBar(concentration)
+                concentrationKey(concentration)
+                if !snapshot.excludedSymbols.isEmpty {
+                    Label("Bez kursu, więc poza tymi wskaźnikami: \(snapshot.excludedSymbols.joined(separator: ", ")).",
+                          systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    figure("Największa (\(concentration.holdings[0].symbol))",
+                           Self.percent(concentration.topShareTenths(1)))
+                    figure("TOP 5", Self.percent(concentration.topShareTenths(5)))
+                    figure("TOP 10", Self.percent(concentration.topShareTenths(10)))
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    figure("Mediana pozycji", Money.format(concentration.medianCents))
+                    figure("Indeks HHI", "\(concentration.herfindahlIndex)")
+                    figure("Efektywna liczba spółek",
+                           "\(Self.decimal(concentration.effectiveCompanyCount)) z \(concentration.companyCount)")
+                }
+                Text("HHI to suma kwadratów udziałów w skali 0–10 000: im więcej, tym większa koncentracja. Efektywna liczba spółek mówi, ile równych pozycji dałoby taką samą koncentrację. Wskaźniki nie uwzględniają korelacji między spółkami, a fundusz (np. ETF) liczy się tu jak jedna spółka.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func concentrationBar(_ concentration: StockConcentration) -> some View {
+        let segments = concentration.segments
+        return GeometryReader { area in
+            let gap: CGFloat = 3
+            let width = max(area.size.width - gap * CGFloat(segments.count - 1), 0)
+            HStack(spacing: gap) {
+                ForEach(segments) { segment in
+                    let part = width * CGFloat(segment.valueCents) / CGFloat(concentration.totalValueCents)
+                    let share = Self.percent(concentration.shareTenths(segment.valueCents))
+                    let name = Self.name(of: segment)
+                    Rectangle()
+                        .fill(Self.color(of: segment.kind))
+                        .frame(width: part)
+                        .overlay {
+                            if part >= 34 { Text(share).font(.caption).monospacedDigit().lineLimit(1) }
+                        }
+                        .help("\(name): \(share)")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(name): \(share)")
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .frame(height: 30)
+    }
+
+    private func concentrationKey(_ concentration: StockConcentration) -> some View {
+        HStack(spacing: 16) {
+            legendKey("5 największych", color: Self.color(of: .company))
+            if concentration.companyCount > 5 {
+                legendKey("Pozycje 6–10", color: Self.color(of: .nextFive))
+            }
+            if concentration.companyCount > 10 {
+                legendKey("Pozostałe (\(concentration.companyCount - 10))", color: Self.color(of: .rest))
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+    }
+
+    /// Kept dim enough for the percentages on the segments to stay readable in dark mode.
+    private static func color(of kind: StockConcentration.Segment.Kind) -> Color {
+        switch kind {
+        case .company: return .blue.opacity(0.65)
+        case .nextFive: return .blue.opacity(0.45)
+        case .rest: return .blue.opacity(0.25)
+        }
+    }
+
+    private static func name(of segment: StockConcentration.Segment) -> String {
+        let symbols = segment.symbols.joined(separator: ", ")
+        switch segment.kind {
+        case .company: return symbols
+        case .nextFive: return "Pozycje 6–10 (\(symbols))"
+        case .rest: return "Pozostałe spółki (\(segment.symbols.count))"
+        }
+    }
+
+    private func figure(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.bold()).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func decimal(_ value: Double) -> String {
+        String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+    }
+
+    private static func percent(_ tenths: Int) -> String {
+        decimal(Double(tenths) / 10) + "%"
     }
 
     private var deviationPanel: some View {
