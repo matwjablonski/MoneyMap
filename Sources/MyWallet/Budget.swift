@@ -66,6 +66,8 @@ struct BudgetDocument: Codable {
     var savingsAccounts: [SavingsAccount]? = nil
     var termDeposits: [TermDeposit]? = nil
     var bondPositions: [BondPosition]? = nil
+    /// Imported by hand: WIG closes cannot be downloaded.
+    var wigHistory: [PricePoint]? = nil
 
     mutating func migrateLegacyIncome() {
         guard incomeEntries == nil else { return }

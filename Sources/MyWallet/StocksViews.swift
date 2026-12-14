@@ -23,6 +23,7 @@ func stockClassification(_ instrument: StockInstrument) -> String {
 struct StockWorkspaceView: View {
     private enum Tab: String, CaseIterable, Identifiable {
         case accounts = "Rachunki"
+        case performance = "Wyniki"
         case catalog = "Baza akcji"
 
         var id: String { rawValue }
@@ -36,6 +37,7 @@ struct StockWorkspaceView: View {
     @State private var selectedID = ""
     @State private var accountFilter = StockFilter()
     @State private var catalogFilter = StockFilter()
+    @StateObject private var performance = PerformanceModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -43,6 +45,7 @@ struct StockWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Akcje giełdowe").font(.largeTitle.bold())
                     Text(tab == .catalog ? "Wszystkie spółki i fundusze, wspólne dla rachunków"
+                         : tab == .performance ? "Stopa zwrotu portfela na tle benchmarków"
                          : account == nil ? "Statystyki wszystkich rachunków razem"
                          : "Twoje pozycje i transakcje na wybranym rachunku")
                         .foregroundStyle(.secondary)
@@ -60,7 +63,7 @@ struct StockWorkspaceView: View {
                     Text(item.rawValue).tag(item)
                 }
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 420)
             if let progress = store.stockPriceProgress {
                 HStack { ProgressView().controlSize(.small); Text(progress) }
                     .foregroundStyle(.secondary)
@@ -74,22 +77,29 @@ struct StockWorkspaceView: View {
             }
             switch tab {
             case .accounts:
-                Picker("Rachunek", selection: $account) {
-                    Text("Wszystkie").tag(nil as StockAccount?)
-                    ForEach(StockAccount.allCases) { item in
-                        Text(item.title).tag(Optional(item))
-                    }
-                }
-                .pickerStyle(.segmented).frame(width: 540)
+                accountPicker
                 if let account {
                     StockAccountView(account: account, selectedID: $selectedID, filter: $accountFilter)
                 } else {
                     StockCombinedView()
                 }
+            case .performance:
+                accountPicker
+                PerformanceView(model: performance, account: account)
             case .catalog:
                 StockCatalogView(filter: $catalogFilter)
             }
         }
+    }
+
+    private var accountPicker: some View {
+        Picker("Rachunek", selection: $account) {
+            Text("Wszystkie").tag(nil as StockAccount?)
+            ForEach(StockAccount.allCases) { item in
+                Text(item.title).tag(Optional(item))
+            }
+        }
+        .pickerStyle(.segmented).frame(width: 540)
     }
 }
 
