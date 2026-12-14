@@ -1,6 +1,6 @@
 import SwiftUI
 
-private func stockMoneyInput(_ cents: Int) -> String {
+func stockMoneyInput(_ cents: Int) -> String {
     String(format: "%.2f", Double(cents) / 100).replacingOccurrences(of: ".", with: ",")
 }
 
@@ -11,48 +11,38 @@ private let stockCountryCodes = Locale.Region.isoRegions.map(\.identifier).sorte
     return first.localizedStandardCompare(second) == .orderedAscending
 }
 
-private func stockClassification(_ instrument: StockInstrument) -> String {
-    let country = instrument.countryCode.flatMap {
-        stockCountryLocale.localizedString(forRegionCode: $0)
-    } ?? "Kraj nieuzupełniony"
+func stockCountryName(_ code: String) -> String {
+    stockCountryLocale.localizedString(forRegionCode: code) ?? code
+}
+
+func stockClassification(_ instrument: StockInstrument) -> String {
+    let country = instrument.countryCode.map(stockCountryName) ?? "Kraj nieuzupełniony"
     return "\(country) · \(instrument.sector?.title ?? "Sektor nieuzupełniony")"
 }
 
 struct StockWorkspaceView: View {
+    private enum Tab: String, CaseIterable, Identifiable {
+        case accounts = "Rachunki"
+        case catalog = "Baza akcji"
+
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject private var store: BudgetStore
+    @State private var tab: Tab = .accounts
+    // Kept here so that switching tabs does not reset what was chosen in them.
     @State private var account: StockAccount = .ike
     @State private var selectedID = ""
-    @State private var editedInstrument: StockInstrument?
-    @State private var editedTrade: StockTrade?
-    @State private var editingPrice = false
-    @State private var tradePendingDeletion: StockTrade?
-    @State private var instrumentPendingDeletion = false
-
-    private var instruments: [StockInstrument] {
-        store.document.allStockInstruments
-            .sorted { $0.symbol < $1.symbol }
-    }
-    private var selected: StockInstrument? {
-        instruments.first(where: { $0.id == selectedID }) ?? instruments.first
-    }
-    private var pricedTotal: Int {
-        store.document.allStockPositions.filter { $0.account == account && $0.remainingShares > 0
-            && $0.pricePerShareTenThousandthPLN > 0 }.reduce(0) { $0 + $1.valueCents }
-    }
-    private var dividendForecast: Int {
-        store.document.forecastAnnualDividendsCents(account: account)
-    }
-    private var hasPricedPositions: Bool {
-        store.document.allStockPositions.contains { $0.account == account && $0.remainingShares > 0
-            && $0.pricePerShareTenThousandthPLN > 0 }
-    }
+    @State private var accountFilter = StockFilter()
+    @State private var catalogFilter = StockFilter()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Akcje giełdowe").font(.largeTitle.bold())
-                    Text("Wspólna baza akcji · osobne ilości i transakcje na każdym rachunku")
+                    Text(tab == .accounts ? "Twoje pozycje i transakcje na wybranym rachunku"
+                                          : "Wszystkie spółki i fundusze, wspólne dla rachunków")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -61,30 +51,14 @@ struct StockWorkspaceView: View {
                 } label: {
                     Label("Pobierz kursy akcji", systemImage: "arrow.clockwise")
                 }
-                .disabled(instruments.isEmpty || store.isRefreshingStockPrices)
-                Button { editedInstrument = StockInstrument(id: UUID().uuidString, symbol: "",
-                                                             name: "", pricePerShareTenThousandthPLN: 0) } label: {
-                    Label("Dodaj do bazy", systemImage: "plus")
+                .disabled(store.document.allStockInstruments.isEmpty || store.isRefreshingStockPrices)
+            }
+            Picker("Widok akcji", selection: $tab) {
+                ForEach(Tab.allCases) { item in
+                    Text(item.rawValue).tag(item)
                 }
             }
-            Picker("Rachunek", selection: $account) {
-                ForEach(StockAccount.allCases) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented).frame(width: 440)
-            HStack {
-                Text("\(instruments.count) akcji we wspólnej bazie · \(account.title)")
-                Spacer()
-                Text(hasPricedPositions ? "Wycenione: \(Money.format(pricedTotal))" : "Brak wycenionych pozycji")
-                    .fontWeight(.semibold)
-            }
-            .foregroundStyle(.secondary)
-            if dividendForecast > 0 {
-                Label("Prognozowane dywidendy na \(account.title): ok. \(Money.format(dividendForecast)) rocznie brutto (ekstrapolacja ostatnich 12 miesięcy, przed podatkiem)",
-                      systemImage: "banknote")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
             if let progress = store.stockPriceProgress {
                 HStack { ProgressView().controlSize(.small); Text(progress) }
                     .foregroundStyle(.secondary)
@@ -96,226 +70,92 @@ struct StockWorkspaceView: View {
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
-            if instruments.isEmpty {
-                ContentUnavailableView("Baza akcji jest pusta", systemImage: "chart.line.uptrend.xyaxis",
-                                       description: Text("Dodaj spółkę lub fundusz raz, a pojawi się na IKE, IKZE i rachunku zwykłym."))
-            } else {
-                StockAllocationView(document: store.document, account: account)
-                positionList
-                if let instrument = selected { details(instrument) }
+            switch tab {
+            case .accounts:
+                StockAccountView(account: $account, selectedID: $selectedID, filter: $accountFilter)
+            case .catalog:
+                StockCatalogView(filter: $catalogFilter)
             }
         }
-        .sheet(item: $editedInstrument) { instrument in
-            StockInstrumentEditor(instrument: instrument) { updated in
-                let saved = store.upsertStockInstrument(updated)
-                if saved { selectedID = updated.id }
-                return saved
-            }
-        }
-        .sheet(item: $editedTrade) { trade in
-            if let instrument = selected {
-                StockTradeEditor(trade: trade, symbol: instrument.symbol,
-                                 account: account,
-                                 platforms: store.document.allStockPositions.flatMap {
-                                     $0.platformHoldings.filter { !$0.id.isEmpty }.map(\.name)
-                                 },
-                                 salePlatforms: store.document.stockPosition(instrumentID: instrument.id,
-                                                                             account: account)?.platformHoldings ?? []) { updated in
-                    store.upsertStockTrade(updated, instrumentID: instrument.id, account: account)
-                }
-            }
-        }
-        .sheet(isPresented: $editingPrice) {
-            if let instrument = selected {
-                StockPriceEditor(instrument: instrument) { price in
-                    var updated = instrument
-                    updated.pricePerShareTenThousandthPLN = price
-                    updated.clearQuoteDetails()
-                    return store.upsertStockInstrument(updated)
-                }
-            }
-        }
-        .confirmationDialog("Usunąć transakcję?", isPresented: Binding(
-            get: { tradePendingDeletion != nil },
-            set: { if !$0 { tradePendingDeletion = nil } }
-        )) {
-            Button("Usuń transakcję", role: .destructive) {
-                if let instrument = selected, let trade = tradePendingDeletion,
-                   !store.removeStockTrade(id: trade.id, instrumentID: instrument.id, account: account) {
-                    store.errorMessage = "Nie można usunąć zakupu: późniejsze sprzedaże przekroczyłyby liczbę akcji na tej platformie."
-                }
-                tradePendingDeletion = nil
-            }
-        } message: { Text("Transakcja zostanie usunięta tylko z tej pozycji na \(account.title).") }
-        .confirmationDialog("Usunąć akcję ze wspólnej bazy?", isPresented: $instrumentPendingDeletion) {
-            Button("Usuń akcję i historię wszystkich rachunków", role: .destructive) {
-                if let instrument = selected { store.removeStockInstrument(id: instrument.id) }
-                selectedID = ""
-            }
-        } message: { Text("Zostaną usunięte transakcje tej akcji na IKE, IKZE i rachunku zwykłym.") }
-    }
-
-    private var positionList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Wspólna baza · stan na \(account.title)").font(.title3.bold())
-            ForEach(instruments) { instrument in
-                let position = store.document.stockPosition(instrumentID: instrument.id, account: account)
-                let shares = position?.remainingShares ?? 0
-                Button { selectedID = instrument.id } label: {
-                    HStack {
-                        Text(instrument.symbol).fontWeight(.semibold).frame(width: 90, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(instrument.name)
-                            Text(stockClassification(instrument))
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let dividend = DividendAnalyzer.summary(for: instrument) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: dividend.status == .none ? "minus.circle" : "banknote")
-                                        .foregroundStyle(DividendFormat.color(for: dividend.status))
-                                    Text(dividend.badgeText).foregroundStyle(.secondary)
-                                }
-                                .font(.caption)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(StockShares.format(shares)) szt.")
-                            .monospacedDigit().frame(width: 130, alignment: .trailing)
-                        Text(instrument.pricePerShareTenThousandthPLN > 0
-                             ? Money.format(position?.valueCents ?? 0) : "Brak kursu")
-                            .monospacedDigit().frame(width: 140, alignment: .trailing)
-                    }
-                    .padding(12)
-                    .background(instrument.id == selected?.id ? Color.accentColor.opacity(0.16)
-                                : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(instrument.name), \(instrument.symbol), \(stockClassification(instrument)), \(StockShares.format(shares)) akcji na \(account.title), \(instrument.pricePerShareTenThousandthPLN > 0 ? Money.format(position?.valueCents ?? 0) : "brak kursu")")
-            }
-        }
-    }
-
-    private func details(_ instrument: StockInstrument) -> some View {
-        let position = store.document.stockPosition(instrumentID: instrument.id, account: account)
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(instrument.name) · \(instrument.symbol)").font(.title2.bold())
-                    Text(account.title).foregroundStyle(.secondary)
-                    Text(stockClassification(instrument)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Edytuj akcję") { editedInstrument = instrument }
-                Button(role: .destructive) { instrumentPendingDeletion = true } label: {
-                    Label("Usuń z bazy", systemImage: "trash")
-                }
-            }
-            HStack(spacing: 18) {
-                Text("Kupiono: \(StockShares.format(position?.boughtShares ?? 0))")
-                Text("Sprzedano: \(StockShares.format(position?.soldShares ?? 0))")
-                Text("Pozostało: \(StockShares.format(position?.remainingShares ?? 0))")
-            }
-            .font(.headline)
-            Label(DividendFormat.detail(DividendAnalyzer.summary(for: instrument), instrument: instrument,
-                                        heldValueCents: position?.valueCents ?? 0),
-                  systemImage: "banknote")
-                .font(.callout).foregroundStyle(.secondary)
-            DividendYearsPanel(report: store.document.dividendReport(for: instrument, account: account),
-                               instrument: instrument, account: account,
-                               pays: DividendAnalyzer.summary(for: instrument)?.status == .pays)
-            if let position, !position.platformHoldings.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Stan według platformy").font(.subheadline.bold())
-                    ForEach(position.platformHoldings) { holding in
-                        Text("\(holding.name): \(StockShares.format(holding.shares)) szt.")
-                    }
-                }
-            }
-            HStack {
-                Text("Wspólny kurs: " + (instrument.pricePerShareTenThousandthPLN > 0
-                                 ? StockDecimal.format(instrument.pricePerShareTenThousandthPLN) + " zł"
-                                 : "brak") + " za 1 akcję")
-                Spacer()
-                Button("Wpisz kurs") { editingPrice = true }
-            }
-            if let quotePrice = instrument.quotePriceTenThousandthCurrencyUnits,
-               let quoteCurrency = instrument.quoteCurrency,
-               let timestamp = instrument.quoteTimestamp {
-                let isPence = quoteCurrency == .gbpPence
-                let pounds = isPence
-                    ? MetalUnits.rounded(Decimal(quotePrice) / 100).map(StockDecimal.format) : nil
-                Text("Yahoo Finance: \(StockDecimal.format(quotePrice)) \(isPence ? "GBp" : quoteCurrency.rawValue) za akcję\(pounds.map { " = \($0) GBP" } ?? "") · \(timestamp)\(instrument.quoteExchange.map { " · \($0)" } ?? "")\(instrument.exchangeRateDate.map { " · kurs NBP z \($0)" } ?? "")")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let result = position?.financialResult {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Wynik finansowy w PLN").font(.subheadline.bold())
-                    Text("Koszt pozostałych akcji: \(Money.format(result.remainingCostCents))")
-                    Text("Wynik zrealizowany: \(Money.format(result.realizedProfitCents))")
-                    if let unrealized = result.unrealizedProfitCents {
-                        Text("Wynik niezrealizowany: \(Money.format(unrealized))")
-                        if let total = result.totalProfitCents {
-                            Text("Wynik łącznie: \(Money.format(total))").fontWeight(.semibold)
-                        }
-                    } else if position?.remainingShares ?? 0 > 0 {
-                        Text("Wpisz kurs akcji w PLN, aby zobaczyć wynik niezrealizowany.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Text("Kurs i nazwa są wspólne dla wszystkich rachunków. Ilość i historia dotyczą tylko \(account.title). Koszt sprzedanych akcji liczymy średnią ważoną osobno dla platformy; wynik nie uwzględnia podatku, dywidend ani kosztów niewpisanych w kwotach transakcji.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Text("Historia transakcji").font(.title3.bold())
-                Spacer()
-                Button { editedTrade = StockTrade(id: UUID().uuidString, date: LoanDates.format(Date()),
-                                                  kind: .buy, quantityHundredMillionthShares: 0,
-                                                  amountCents: 0) } label: {
-                    Label("Dodaj zakup", systemImage: "plus")
-                }
-                Button { editedTrade = StockTrade(id: UUID().uuidString, date: LoanDates.format(Date()),
-                                                  kind: .sell, quantityHundredMillionthShares: 0,
-                                                  amountCents: 0) } label: {
-                    Label("Dodaj sprzedaż", systemImage: "minus")
-                }
-            }
-            if position?.trades.isEmpty != false {
-                Text("Brak transakcji.").foregroundStyle(.secondary)
-            }
-            ForEach((position?.trades ?? []).sorted { $0.date > $1.date }) { trade in
-                HStack {
-                    Text(trade.date).frame(width: 105, alignment: .leading)
-                    Text(trade.kind.title).foregroundStyle(trade.kind == .buy ? .green : .orange)
-                        .frame(width: 100, alignment: .leading)
-                    Text(StockPosition.platformKey(trade.platform).isEmpty
-                         ? "Nieokreślona" : (trade.platform ?? ""))
-                        .frame(width: 130, alignment: .leading)
-                    Text("\(StockShares.format(trade.quantityHundredMillionthShares)) szt.")
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(stockMoneyInput(trade.amountCents) + " " + trade.effectiveCurrency.rawValue)
-                        if trade.effectiveCurrency != .pln {
-                            Text("= \(Money.format(trade.effectiveAmountPLNCents))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 165, alignment: .trailing)
-                    Button { editedTrade = trade } label: { Image(systemName: "pencil") }
-                        .accessibilityLabel("Edytuj \(trade.kind.title.lowercased()) z \(trade.date)")
-                    Button(role: .destructive) { tradePendingDeletion = trade } label: {
-                        Image(systemName: "trash")
-                    }
-                    .accessibilityLabel("Usuń \(trade.kind.title.lowercased()) z \(trade.date)")
-                }
-                .padding(12)
-                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
-private struct StockInstrumentEditor: View {
+struct StockFilterBar: View {
+    /// The unfiltered list: only classifications present in it are offered.
+    let instruments: [StockInstrument]
+    @Binding var filter: StockFilter
+
+    private var countries: [String] {
+        var codes = Set(instruments.compactMap(\.countryCode))
+        // A chosen value stays listed even when no company has it any more.
+        if case .value(let code) = filter.country { codes.insert(code) }
+        return codes.sorted {
+            stockCountryName($0).localizedStandardCompare(stockCountryName($1)) == .orderedAscending
+        }
+    }
+    private var sectors: [StockSector] {
+        var present = Set(instruments.compactMap(\.sector))
+        if case .value(let sector) = filter.sector { present.insert(sector) }
+        return StockSector.allCases.filter(present.contains)
+    }
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Picker("Kraj", selection: $filter.country) {
+                Text("Wszystkie").tag(StockFilterChoice<String>.all)
+                ForEach(countries, id: \.self) { code in
+                    Text(stockCountryName(code)).tag(StockFilterChoice.value(code))
+                }
+                if filter.country == .missing || instruments.contains(where: { $0.countryCode == nil }) {
+                    Text("Nieuzupełniony").tag(StockFilterChoice<String>.missing)
+                }
+            }
+            .frame(maxWidth: 260)
+            Picker("Sektor", selection: $filter.sector) {
+                Text("Wszystkie").tag(StockFilterChoice<StockSector>.all)
+                ForEach(sectors) { sector in
+                    Text(sector.title).tag(StockFilterChoice.value(sector))
+                }
+                if filter.sector == .missing || instruments.contains(where: { $0.sector == nil }) {
+                    Text("Nieuzupełniony").tag(StockFilterChoice<StockSector>.missing)
+                }
+            }
+            .frame(maxWidth: 320)
+            if filter != StockFilter() {
+                Button("Wyczyść filtry") { filter = StockFilter() }
+            }
+        }
+    }
+}
+
+struct StockQuoteLine: View {
+    let instrument: StockInstrument
+
+    var body: some View {
+        if let quotePrice = instrument.quotePriceTenThousandthCurrencyUnits,
+           let quoteCurrency = instrument.quoteCurrency,
+           let timestamp = instrument.quoteTimestamp {
+            let isPence = quoteCurrency == .gbpPence
+            let pounds = isPence
+                ? MetalUnits.rounded(Decimal(quotePrice) / 100).map(StockDecimal.format) : nil
+            Text("Yahoo Finance: \(StockDecimal.format(quotePrice)) \(isPence ? "GBp" : quoteCurrency.rawValue) za akcję\(pounds.map { " = \($0) GBP" } ?? "") · \(timestamp)\(instrument.quoteExchange.map { " · \($0)" } ?? "")\(instrument.exchangeRateDate.map { " · kurs NBP z \($0)" } ?? "")")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+extension BudgetStore {
+    /// A price typed by hand replaces the downloaded quote.
+    func setManualStockPrice(_ price: Int, for instrument: StockInstrument) -> Bool {
+        // The caller may hold a copy from before the sheet opened; dividends can arrive in the meantime.
+        guard var updated = document.allStockInstruments.first(where: { $0.id == instrument.id }) else { return false }
+        updated.pricePerShareTenThousandthPLN = price
+        updated.clearQuoteDetails()
+        return upsertStockInstrument(updated)
+    }
+}
+
+struct StockInstrumentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var instrument: StockInstrument
     @State private var error: String?
@@ -350,7 +190,7 @@ private struct StockInstrumentEditor: View {
                     set: { instrument.quoteSymbol = $0.isEmpty ? nil : $0 }
                 ))
             }
-            Text("Akcja pojawi się na IKE, IKZE i rachunku zwykłym. Dla AAPL symbol notowań może pozostać pusty; dla giełdy warszawskiej wpisz np. CDR.WA. Zmiana tickera wyczyści wspólny kurs, ale zachowa transakcje każdego rachunku.")
+            Text("Akcja trafi do wspólnej bazy, a na rachunku pojawi się po pierwszym zakupie. Dla AAPL symbol notowań może pozostać pusty; dla giełdy warszawskiej wpisz np. CDR.WA. Zmiana tickera wyczyści wspólny kurs, ale zachowa transakcje każdego rachunku.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
@@ -372,7 +212,7 @@ private struct StockInstrumentEditor: View {
     }
 }
 
-private struct StockTradeEditor: View {
+struct StockTradeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var trade: StockTrade
     @State private var date: Date
@@ -557,7 +397,7 @@ private struct StockTradeEditor: View {
     }
 }
 
-private struct StockPriceEditor: View {
+struct StockPriceEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var price: String
     @State private var error: String?

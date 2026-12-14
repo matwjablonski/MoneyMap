@@ -5,10 +5,12 @@ import SwiftUI
 struct DividendYearsPanel: View {
     let report: DividendReport
     let instrument: StockInstrument
-    let account: StockAccount
+    /// Nil shows the entries booked on every account.
+    let account: StockAccount?
     let pays: Bool
 
     private static let visibleHistoryYears = 8
+    private var accountTitle: String { account?.title ?? "wszystkie rachunki" }
 
     private func perShare(_ value: Int?) -> String {
         value.map { DividendFormat.amount($0, currency: instrument.quoteCurrency) } ?? "—"
@@ -25,10 +27,10 @@ struct DividendYearsPanel: View {
             return historyOnly <= Self.visibleHistoryYears
         }
         VStack(alignment: .leading, spacing: 8) {
-            Text("Wypłacone dywidendy · \(account.title)").font(.subheadline.bold())
+            Text("Wypłacone dywidendy · \(accountTitle)").font(.subheadline.bold())
             if report.isEmpty {
-                Text(pays ? "Spółka wypłaca dywidendy, ale nie ma jeszcze wpisów dywidend dla \(account.title) w widoku Zysk z inwestycji."
-                          : "Brak wpisów dywidend dla \(account.title) w widoku Zysk z inwestycji.")
+                Text(pays ? "Spółka wypłaca dywidendy, ale nie ma jeszcze wpisów dywidend (\(accountTitle)) w widoku Zysk z inwestycji."
+                          : "Brak wpisów dywidend (\(accountTitle)) w widoku Zysk z inwestycji.")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 4) {
