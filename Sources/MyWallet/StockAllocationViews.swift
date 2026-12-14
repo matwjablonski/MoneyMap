@@ -49,6 +49,7 @@ struct StockAllocationView: View {
             }
             allocationPanel("Według sektorów", slices: snapshot.sectorSlices,
                             dimension: .sector, label: sectorLabel)
+            deviationPanel
             allocationPanel("Według krajów", slices: snapshot.countrySlices,
                             dimension: .country, label: countryLabel)
             if !snapshot.excludedSymbols.isEmpty {
@@ -99,6 +100,85 @@ struct StockAllocationView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var deviationPanel: some View {
+        let targets = document.stockTargets(account: account, dimension: .sector)
+        let deviations = snapshot.sectorDeviations(targets: targets)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Odchylenia od celów").font(.headline)
+            if targets.isEmpty {
+                Text("Ustaw cele sektorowe, aby zobaczyć odchylenia.").foregroundStyle(.secondary)
+            } else if deviations.isEmpty {
+                Text(snapshot.ownedPositionCount == 0
+                     ? "Na tym rachunku nie ma posiadanych akcji."
+                     : "Brak wycenionych pozycji. Uzupełnij kursy, aby zobaczyć odchylenia.")
+                    .foregroundStyle(.secondary)
+            } else {
+                deviationChart(deviations)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Plain rows rather than `Chart`: its category axis clips long sector names and offsets them from the bars.
+    private func deviationChart(_ deviations: [StockSectorDeviation]) -> some View {
+        // Both sides share one scale, with at least 1 p.p. so small deviations stay small.
+        let limit = max(deviations.map { abs($0.tenthsPoints) }.max() ?? 0, 10)
+        return VStack(spacing: 4) {
+            ForEach(deviations) { deviation in
+                HStack(spacing: 12) {
+                    Text(sectorLabel(deviation.id))
+                        .font(.callout)
+                        .frame(width: 260, alignment: .leading)
+                    deviationBar(deviation.tenthsPoints, limit: limit)
+                    Text(Self.points(deviation.tenthsPoints))
+                        .font(.callout).monospacedDigit()
+                        .frame(width: 80, alignment: .trailing)
+                }
+                .frame(minHeight: 22)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(sectorLabel(deviation.id)), \(Self.points(deviation.tenthsPoints)), \(deviation.tenthsPoints > 0 ? "nadwaga" : deviation.tenthsPoints < 0 ? "niedowaga" : "zgodnie z celem")")
+            }
+            HStack(spacing: 16) {
+                legendKey("Niedowaga", color: .blue)
+                legendKey("Nadwaga", color: .orange)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .padding(.top, 6)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func deviationBar(_ tenths: Int, limit: Int) -> some View {
+        GeometryReader { area in
+            let middle = area.size.width / 2
+            let length = tenths == 0 ? 0 : max(middle * CGFloat(abs(tenths)) / CGFloat(limit), 8)
+            ZStack(alignment: .leading) {
+                Capsule().fill(tenths < 0 ? Color.blue : .orange)
+                    .frame(width: length, height: 12)
+                    .offset(x: tenths < 0 ? middle - length : middle)
+                Rectangle().fill(.secondary)
+                    .frame(width: 1)
+                    .offset(x: middle)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: 20)
+    }
+
+    private func legendKey(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title)
+        }
+    }
+
+    private static func points(_ tenths: Int) -> String {
+        let text = String(format: "%.1f", Double(tenths) / 10).replacingOccurrences(of: ".", with: ",")
+        return "\(tenths > 0 ? "+" : "")\(text) p.p."
     }
 
     private func chart(_ slices: [StockAllocationSlice], dimension: Dimension) -> some View {

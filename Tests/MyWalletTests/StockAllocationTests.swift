@@ -99,3 +99,57 @@ import Testing
     #expect(StockTargetStatus.compare(valueCents: 0, totalCents: 0,
                                       targetBasisPoints: 300) == .below)
 }
+
+private func sectorDeviationDocument(_ holdings: [(String, StockSector?, Int)]) -> BudgetDocument {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    for (symbol, sector, price) in holdings {
+        let added = document.upsertStockInstrument(StockInstrument(
+            id: symbol, symbol: symbol, name: symbol, pricePerShareTenThousandthPLN: price,
+            countryCode: "PL", sector: sector))
+        #expect(added)
+        let bought = document.upsertStockTrade(StockTrade(
+            id: "\(symbol)-ike", date: "2026-01-01", kind: .buy,
+            quantityHundredMillionthShares: 100_000_000, amountCents: 10_000),
+            instrumentID: symbol, account: .ike)
+        #expect(bought)
+    }
+    return document
+}
+
+@Test func sectorDeviationsAreActualMinusTargetFromOverweightToUnderweight() {
+    let document = sectorDeviationDocument([
+        ("TECH", .technology, 3_000_000), ("FIN", .finance, 1_000_000),
+        ("UNKNOWN", nil, 1_000_000), ("NO-QUOTE", .media, 0)
+    ])
+    let deviations = StockAllocationSnapshot(document: document, account: .ike).sectorDeviations(targets: [
+        StockAllocationTarget(id: StockSector.technology.rawValue, basisPoints: 5_000),
+        StockAllocationTarget(id: StockSector.finance.rawValue, basisPoints: 2_000),
+        StockAllocationTarget(id: StockSector.esg.rawValue, basisPoints: 3_000)
+    ])
+    // Held without a target counts fully as overweight; a target without shares as underweight.
+    #expect(deviations == [
+        StockSectorDeviation(id: StockAllocationSnapshot.missingClassification, tenthsPoints: 200),
+        StockSectorDeviation(id: StockSector.technology.rawValue, tenthsPoints: 100),
+        StockSectorDeviation(id: StockSector.finance.rawValue, tenthsPoints: 0),
+        StockSectorDeviation(id: StockSector.esg.rawValue, tenthsPoints: -300)
+    ])
+}
+
+@Test func sectorDeviationsNeedBothTargetsAndPricedShares() {
+    let target = [StockAllocationTarget(id: StockSector.technology.rawValue, basisPoints: 10_000)]
+    let priced = sectorDeviationDocument([("TECH", .technology, 1_000_000)])
+    #expect(StockAllocationSnapshot(document: priced, account: .ike).sectorDeviations(targets: []).isEmpty)
+    #expect(StockAllocationSnapshot(document: priced, account: .ikze).sectorDeviations(targets: target).isEmpty)
+    let unpriced = sectorDeviationDocument([("TECH", .technology, 0)])
+    #expect(StockAllocationSnapshot(document: unpriced, account: .ike).sectorDeviations(targets: target).isEmpty)
+}
+
+@Test func sectorDeviationsRoundTargetsLikeTheTableArrows() {
+    // 12,4% held against a 12,35% target: the table says "on target", so the chart must show zero.
+    let document = sectorDeviationDocument([("TECH", .technology, 1_240_000), ("FIN", .finance, 8_760_000)])
+    let deviations = StockAllocationSnapshot(document: document, account: .ike).sectorDeviations(targets: [
+        StockAllocationTarget(id: StockSector.technology.rawValue, basisPoints: 1_235),
+        StockAllocationTarget(id: StockSector.finance.rawValue, basisPoints: 8_765)
+    ])
+    #expect(deviations.first { $0.id == StockSector.technology.rawValue }?.tenthsPoints == 0)
+}

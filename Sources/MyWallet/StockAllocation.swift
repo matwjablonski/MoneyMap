@@ -33,9 +33,11 @@ enum StockTargetStatus: Equatable {
         return NSDecimalNumber(decimal: rounded).intValue
     }
 
+    static func targetTenthsPercent(basisPoints: Int) -> Int { (basisPoints + 5) / 10 }
+
     static func compare(valueCents: Int, totalCents: Int, targetBasisPoints: Int) -> Self {
         let actual = actualTenthsPercent(valueCents: valueCents, totalCents: totalCents)
-        let target = (targetBasisPoints + 5) / 10
+        let target = targetTenthsPercent(basisPoints: targetBasisPoints)
         if actual > target { return .above }
         if actual < target { return .below }
         return .onTarget
@@ -83,6 +85,12 @@ extension BudgetDocument {
     }
 }
 
+/// Actual share minus target, in tenths of a percentage point; positive means overweight.
+struct StockSectorDeviation: Identifiable, Equatable {
+    let id: String
+    let tenthsPoints: Int
+}
+
 struct StockAllocationSnapshot {
     static let missingClassification = "unclassified"
 
@@ -126,6 +134,21 @@ struct StockAllocationSnapshot {
         totalValueCents = total
         excludedSymbols = Array(Set(excluded)).sorted()
         ownedPositionCount = owned.count
+    }
+
+    /// Sectors that have a target or priced shares, from the most overweight to the most underweight.
+    /// Rounded like `StockTargetStatus`, so the values agree with the arrows in the table.
+    func sectorDeviations(targets: [StockAllocationTarget]) -> [StockSectorDeviation] {
+        guard !targets.isEmpty, totalValueCents > 0 else { return [] }
+        let targetByID = Dictionary(targets.map { ($0.id, $0.basisPoints) }, uniquingKeysWith: { first, _ in first })
+        let valueByID = Dictionary(uniqueKeysWithValues: sectorSlices.map { ($0.id, $0.valueCents) })
+        return Set(targetByID.keys).union(valueByID.filter { $0.value > 0 }.keys).map { id in
+            let actual = StockTargetStatus.actualTenthsPercent(valueCents: valueByID[id] ?? 0,
+                                                               totalCents: totalValueCents)
+            return StockSectorDeviation(id: id, tenthsPoints: actual
+                - StockTargetStatus.targetTenthsPercent(basisPoints: targetByID[id] ?? 0))
+        }
+        .sorted { $0.tenthsPoints == $1.tenthsPoints ? $0.id < $1.id : $0.tenthsPoints > $1.tenthsPoints }
     }
 
     private static func slices(_ values: [String: Int], companies: [String: Set<String>]) -> [StockAllocationSlice] {
