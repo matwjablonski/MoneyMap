@@ -31,7 +31,8 @@ struct StockWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var tab: Tab = .accounts
     // Kept here so that switching tabs does not reset what was chosen in them.
-    @State private var account: StockAccount = .ike
+    /// Nil means all accounts together.
+    @State private var account: StockAccount? = .ike
     @State private var selectedID = ""
     @State private var accountFilter = StockFilter()
     @State private var catalogFilter = StockFilter()
@@ -41,8 +42,9 @@ struct StockWorkspaceView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Akcje giełdowe").font(.largeTitle.bold())
-                    Text(tab == .accounts ? "Twoje pozycje i transakcje na wybranym rachunku"
-                                          : "Wszystkie spółki i fundusze, wspólne dla rachunków")
+                    Text(tab == .catalog ? "Wszystkie spółki i fundusze, wspólne dla rachunków"
+                         : account == nil ? "Statystyki wszystkich rachunków razem"
+                         : "Twoje pozycje i transakcje na wybranym rachunku")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -72,7 +74,18 @@ struct StockWorkspaceView: View {
             }
             switch tab {
             case .accounts:
-                StockAccountView(account: $account, selectedID: $selectedID, filter: $accountFilter)
+                Picker("Rachunek", selection: $account) {
+                    Text("Wszystkie").tag(nil as StockAccount?)
+                    ForEach(StockAccount.allCases) { item in
+                        Text(item.title).tag(Optional(item))
+                    }
+                }
+                .pickerStyle(.segmented).frame(width: 540)
+                if let account {
+                    StockAccountView(account: account, selectedID: $selectedID, filter: $accountFilter)
+                } else {
+                    StockCombinedView()
+                }
             case .catalog:
                 StockCatalogView(filter: $catalogFilter)
             }

@@ -153,3 +153,62 @@ private func sectorDeviationDocument(_ holdings: [(String, StockSector?, Int)]) 
     ])
     #expect(deviations.first { $0.id == StockSector.technology.rawValue }?.tenthsPoints == 0)
 }
+
+@Test func combinedAllocationSumsAllAccountsAndCountsEachCompanyOnce() {
+    var document = sectorDeviationDocument([("TECH", .technology, 1_000_000), ("FIN", .finance, 1_000_000)])
+    for account in [StockAccount.ikze, .brokerage] {
+        let bought = document.upsertStockTrade(StockTrade(
+            id: "TECH-\(account.id)", date: "2026-01-01", kind: .buy,
+            quantityHundredMillionthShares: 100_000_000, amountCents: 10_000),
+            instrumentID: "TECH", account: account)
+        #expect(bought)
+    }
+
+    let combined = StockAllocationSnapshot(document: document, account: nil)
+    #expect(combined.totalValueCents == 40_000)
+    let technology = combined.sectorSlices.first { $0.id == StockSector.technology.rawValue }
+    #expect(technology?.valueCents == 30_000)
+    #expect(technology?.companyCount == 1)
+    #expect(combined.countrySlices == [StockAllocationSlice(id: "PL", valueCents: 40_000, companyCount: 2)])
+}
+
+@Test func combinedAllocationUsesPortfolioTargetsAndLeavesAccountTargetsAlone() {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    // The preset IKE targets are not targets of the whole portfolio.
+    #expect(document.allocationTargets(account: nil, dimension: .sector).isEmpty)
+
+    let sectors = [StockAllocationTarget(id: StockSector.finance.rawValue, basisPoints: 10_000)]
+    let countries = [StockAllocationTarget(id: "PL", basisPoints: 10_000)]
+    let savedSectors = document.setAllocationTargets(sectors, account: nil, dimension: .sector)
+    let savedCountries = document.setAllocationTargets(countries, account: nil, dimension: .country)
+    #expect(savedSectors && savedCountries)
+    #expect(document.portfolioTargets(.sector) == sectors)
+    #expect(document.portfolioTargets(.country) == countries)
+    #expect(document.allocationTargets(account: nil, dimension: .country) == countries)
+    #expect(document.allocationTargets(account: .ike, dimension: .sector).count == 14)
+
+    let savedOnAccount = document.setAllocationTargets(countries, account: .ikze, dimension: .country)
+    #expect(savedOnAccount)
+    #expect(document.stockTargets(account: .ikze, dimension: .country) == countries)
+    #expect(document.portfolioTargets(.sector) == sectors)
+}
+
+@Test func countryTargetsOfTheWholePortfolioAreOfferedForRealCountriesOnly() {
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    for (symbol, country) in [("FUND", "EU"), ("PKO", "PL"), ("NONE", nil)] as [(String, String?)] {
+        let added = document.upsertStockInstrument(StockInstrument(
+            id: symbol, symbol: symbol, name: symbol, pricePerShareTenThousandthPLN: 1_000_000,
+            countryCode: country, sector: .finance))
+        #expect(added)
+        let bought = document.upsertStockTrade(StockTrade(
+            id: symbol, date: "2026-01-01", kind: .buy,
+            quantityHundredMillionthShares: 100_000_000, amountCents: 10_000),
+            instrumentID: symbol, account: .ike)
+        #expect(bought)
+    }
+
+    #expect(StockAllocationSnapshot(document: document, account: nil).targetCountries(account: nil) == ["PL"])
+    // Account targets accept regions, so the single-account editor keeps offering them.
+    let ike = StockAllocationSnapshot(document: document, account: .ike).targetCountries(account: .ike)
+    #expect(ike.sorted() == ["EU", "PL"])
+}

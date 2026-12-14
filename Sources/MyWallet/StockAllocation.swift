@@ -91,6 +91,24 @@ struct StockSectorDeviation: Identifiable, Equatable {
     let tenthsPoints: Int
 }
 
+extension BudgetDocument {
+    /// Targets shown for one account, or with a nil account for all accounts together,
+    /// where they are the whole-portfolio targets used by the advisor.
+    func allocationTargets(account: StockAccount?, dimension: StockAllocationDimension) -> [StockAllocationTarget] {
+        guard let account else { return portfolioTargets(dimension == .sector ? .sector : .country) }
+        return stockTargets(account: account, dimension: dimension)
+    }
+
+    @discardableResult
+    mutating func setAllocationTargets(_ targets: [StockAllocationTarget], account: StockAccount?,
+                                       dimension: StockAllocationDimension) -> Bool {
+        guard let account else {
+            return setPortfolioTargets(targets, dimension: dimension == .sector ? .sector : .country)
+        }
+        return setStockTargets(targets, account: account, dimension: dimension)
+    }
+}
+
 struct StockAllocationSnapshot {
     static let missingClassification = "unclassified"
 
@@ -100,11 +118,12 @@ struct StockAllocationSnapshot {
     let excludedSymbols: [String]
     let ownedPositionCount: Int
 
-    init(document: BudgetDocument, account: StockAccount) {
+    /// A nil account takes the positions of all accounts together.
+    init(document: BudgetDocument, account: StockAccount?) {
         let instruments = Dictionary(document.allStockInstruments.map { ($0.id, $0) },
                                      uniquingKeysWith: { first, _ in first })
         let owned = document.allStockPositions.filter {
-            $0.account == account && $0.remainingShares > 0
+            (account == nil || $0.account == account) && $0.remainingShares > 0
         }
         var sectorValues: [String: Int] = [:]
         var countryValues: [String: Int] = [:]
@@ -134,6 +153,13 @@ struct StockAllocationSnapshot {
         totalValueCents = total
         excludedSymbols = Array(Set(excluded)).sorted()
         ownedPositionCount = owned.count
+    }
+
+    /// Held countries the target editor offers. Whole-portfolio targets reject regions such as "EU".
+    func targetCountries(account: StockAccount?) -> [String] {
+        countrySlices.map(\.id).filter {
+            $0 != Self.missingClassification && (account != nil || PortfolioCountries.isCountry($0))
+        }
     }
 
     /// Sectors that have a target or priced shares, from the most overweight to the most underweight.

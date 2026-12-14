@@ -30,11 +30,14 @@ private extension StockTargetStatus {
 struct StockAllocationView: View {
     @EnvironmentObject private var store: BudgetStore
     let document: BudgetDocument
-    let account: StockAccount
+    /// Nil shows all accounts together.
+    let account: StockAccount?
     @State private var editedDimension: StockAllocationDimension?
 
     private typealias Dimension = StockAllocationDimension
     private let countryCodes = Locale.Region.isoRegions.map(\.identifier).sorted()
+
+    private var accountTitle: String { account?.title ?? "wszystkie rachunki" }
 
     private var snapshot: StockAllocationSnapshot {
         StockAllocationSnapshot(document: document, account: account)
@@ -42,9 +45,10 @@ struct StockAllocationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Podział akcji · \(account.title)").font(.title3.bold())
+            Text("Podział akcji · \(accountTitle)").font(.title3.bold())
             if snapshot.ownedPositionCount == 0 {
-                Text("Na tym rachunku nie ma jeszcze posiadanych akcji.")
+                Text(account == nil ? "Nie ma jeszcze posiadanych akcji."
+                                    : "Na tym rachunku nie ma jeszcze posiadanych akcji.")
                     .foregroundStyle(.secondary)
             }
             allocationPanel("Według sektorów", slices: snapshot.sectorSlices,
@@ -63,11 +67,9 @@ struct StockAllocationView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
         .sheet(item: $editedDimension) { dimension in
             StockTargetEditor(account: account, dimension: dimension,
-                              current: store.document.stockTargets(account: account, dimension: dimension),
-                              presentCountries: snapshot.countrySlices.map(\.id).filter {
-                                  $0 != StockAllocationSnapshot.missingClassification
-                              }) { targets in
-                if store.document.setStockTargets(targets, account: account, dimension: dimension) {
+                              current: store.document.allocationTargets(account: account, dimension: dimension),
+                              presentCountries: snapshot.targetCountries(account: account)) { targets in
+                if store.document.setAllocationTargets(targets, account: account, dimension: dimension) {
                     store.save()
                 } else {
                     store.errorMessage = "Cele muszą sumować się do 100% i mieć poprawne kategorie."
@@ -84,7 +86,7 @@ struct StockAllocationView: View {
                 Text(title).font(.headline)
                 Spacer()
                 Button("Edytuj cele") { editedDimension = dimension }
-                    .accessibilityLabel("Edytuj cele \(dimension == .sector ? "sektorowe" : "krajowe") dla \(account.title)")
+                    .accessibilityLabel("Edytuj cele \(dimension == .sector ? "sektorowe" : "krajowe") dla \(account == nil ? "całego portfela" : accountTitle)")
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 22) {
@@ -103,7 +105,7 @@ struct StockAllocationView: View {
     }
 
     private var deviationPanel: some View {
-        let targets = document.stockTargets(account: account, dimension: .sector)
+        let targets = document.allocationTargets(account: account, dimension: .sector)
         let deviations = snapshot.sectorDeviations(targets: targets)
         return VStack(alignment: .leading, spacing: 12) {
             Text("Odchylenia od celów").font(.headline)
@@ -111,7 +113,7 @@ struct StockAllocationView: View {
                 Text("Ustaw cele sektorowe, aby zobaczyć odchylenia.").foregroundStyle(.secondary)
             } else if deviations.isEmpty {
                 Text(snapshot.ownedPositionCount == 0
-                     ? "Na tym rachunku nie ma posiadanych akcji."
+                     ? (account == nil ? "Nie ma posiadanych akcji." : "Na tym rachunku nie ma posiadanych akcji.")
                      : "Brak wycenionych pozycji. Uzupełnij kursy, aby zobaczyć odchylenia.")
                     .foregroundStyle(.secondary)
             } else {
@@ -207,7 +209,7 @@ struct StockAllocationView: View {
 
     private func legend(_ slices: [StockAllocationSlice], dimension: Dimension,
                         label: @escaping (String) -> String) -> some View {
-        let targets = Dictionary(uniqueKeysWithValues: document.stockTargets(account: account,
+        let targets = Dictionary(uniqueKeysWithValues: document.allocationTargets(account: account,
                                             dimension: dimension).map { ($0.id, $0.basisPoints) })
         let ids: [String] = dimension == .sector
             ? StockSector.allCases.map(\.rawValue) + (slices.contains { $0.id == StockAllocationSnapshot.missingClassification }
@@ -289,7 +291,7 @@ struct StockAllocationView: View {
 
 private struct StockTargetEditor: View {
     @Environment(\.dismiss) private var dismiss
-    let account: StockAccount
+    let account: StockAccount?
     let dimension: StockAllocationDimension
     let presentCountries: [String]
     let onSave: ([StockAllocationTarget]) -> Void
@@ -297,9 +299,13 @@ private struct StockTargetEditor: View {
     @State private var addedCountries: Set<String>
     @State private var selectedCountry = "PL"
 
-    private let countryCodes = Locale.Region.isoRegions.map(\.identifier).sorted()
+    /// Portfolio targets accept real countries only.
+    private var countryCodes: [String] {
+        account == nil ? PortfolioCountries.codes.sorted()
+                       : Locale.Region.isoRegions.map(\.identifier).sorted()
+    }
 
-    init(account: StockAccount, dimension: StockAllocationDimension,
+    init(account: StockAccount?, dimension: StockAllocationDimension,
          current: [StockAllocationTarget], presentCountries: [String],
          onSave: @escaping ([StockAllocationTarget]) -> Void) {
         self.account = account
@@ -351,10 +357,14 @@ private struct StockTargetEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Cele \(dimension == .sector ? "sektorowe" : "krajowe") · \(account.title)")
+            Text("Cele \(dimension == .sector ? "sektorowe" : "krajowe") · \(account?.title ?? "cały portfel")")
                 .font(.title2.bold())
             Text("Wpisz docelowe udziały. Suma zapisanych celów musi wynosić 100%.")
                 .foregroundStyle(.secondary)
+            if account == nil {
+                Text("To cele całego portfela, te same co w Doradcy portfela.")
+                    .foregroundStyle(.secondary)
+            }
             if dimension == .country {
                 HStack {
                     Picker("Dodaj kraj", selection: $selectedCountry) {

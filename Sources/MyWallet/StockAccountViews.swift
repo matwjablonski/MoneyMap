@@ -1,5 +1,40 @@
 import SwiftUI
 
+/// All accounts together: statistics only, trades are entered on a single account.
+struct StockCombinedView: View {
+    @EnvironmentObject private var store: BudgetStore
+
+    var body: some View {
+        if store.document.allStockInstruments.isEmpty {
+            ContentUnavailableView("Baza akcji jest pusta", systemImage: "chart.line.uptrend.xyaxis",
+                                   description: Text("Dodaj spółkę lub fundusz w zakładce Baza akcji, a potem zapisz zakup na rachunku."))
+        } else {
+            totals
+            StockAllocationView(document: store.document, account: nil)
+        }
+    }
+
+    @ViewBuilder private var totals: some View {
+        let total = StockAllocationSnapshot(document: store.document, account: nil).totalValueCents
+        let perAccount = StockAccount.allCases.map {
+            "\($0.title): \(Money.format(StockAllocationSnapshot(document: store.document, account: $0).totalValueCents))"
+        }
+        let forecast = store.document.forecastAnnualDividendsCents()
+        VStack(alignment: .leading, spacing: 4) {
+            Text(total == 0 ? "Brak wycenionych pozycji" : "Wycenione łącznie: \(Money.format(total))")
+                .fontWeight(.semibold)
+            if total > 0 {
+                Text(perAccount.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        if forecast > 0 {
+            Label("Prognozowane dywidendy łącznie: ok. \(Money.format(forecast)) rocznie brutto (ekstrapolacja ostatnich 12 miesięcy, przed podatkiem)",
+                  systemImage: "banknote")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// One account: only the companies traded on it, one of them shown at a time.
 struct StockAccountView: View {
     private struct TradeDraft: Identifiable {
@@ -14,7 +49,7 @@ struct StockAccountView: View {
     }
 
     @EnvironmentObject private var store: BudgetStore
-    @Binding var account: StockAccount
+    let account: StockAccount
     @Binding var selectedID: String
     @Binding var filter: StockFilter
     @State private var tradeDraft: TradeDraft?
@@ -29,12 +64,6 @@ struct StockAccountView: View {
         let others = store.document.stockInstruments(notOn: account)
 
         VStack(alignment: .leading, spacing: 22) {
-            Picker("Rachunek", selection: $account) {
-                ForEach(StockAccount.allCases) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented).frame(width: 440)
             if store.document.allStockInstruments.isEmpty {
                 ContentUnavailableView("Baza akcji jest pusta", systemImage: "chart.line.uptrend.xyaxis",
                                        description: Text("Dodaj spółkę lub fundusz w zakładce Baza akcji, a potem zapisz zakup na rachunku."))
