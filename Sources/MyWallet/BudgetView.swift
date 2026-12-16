@@ -375,33 +375,12 @@ struct BudgetView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var categoryPanel: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Wydatki według kategorii").font(.title3.bold())
-            let categories = document.categories.sorted { document.total(for: $0, in: selectedMonth) > document.total(for: $1, in: selectedMonth) }
-            ForEach(categories, id: \.self) { item in
-                let amount = document.total(for: item, in: selectedMonth)
-                HStack {
-                    Text(item).frame(width: 150, alignment: .leading)
-                    GeometryReader { proxy in
-                        Capsule().fill(.blue.opacity(0.16))
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(.blue).frame(width: max(0, proxy.size.width * CGFloat(amount) / CGFloat(max(document.total(in: selectedMonth), 1))))
-                            }
-                    }
-                    .frame(height: 8)
-                    Text(Money.format(amount)).monospacedDigit().frame(width: 125, alignment: .trailing)
-                }
-                .font(.subheadline)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
-    }
-
     private var expenses: some View {
         VStack(alignment: .leading, spacing: 16) {
+            BudgetMonthSummaryCard(summary: BudgetMonthSummary(document: document, month: selectedMonth),
+                                   selectedCategory: category) { selected in
+                category = category == selected ? "Wszystkie" : selected
+            }
             filters
             Text("\(filteredEntries.count) pozycji · \(Money.format(filteredEntries.reduce(0) { $0 + ($1.amount(in: selectedMonth) ?? 0) }))")
                 .foregroundStyle(.secondary)
@@ -459,7 +438,6 @@ struct BudgetView: View {
                 }
             }
             .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
-            categoryPanel
             sheetComparisonPanel
         }
     }
