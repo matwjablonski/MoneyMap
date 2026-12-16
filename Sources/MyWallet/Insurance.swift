@@ -3,9 +3,16 @@ import Foundation
 enum InsurancePolicyType: String, Codable, CaseIterable, Identifiable {
     case life
     case investment
+    case protection
 
     var id: String { rawValue }
-    var title: String { self == .life ? "Na życie" : "Inwestycyjne" }
+    var title: String {
+        switch self {
+        case .life: return "Na życie"
+        case .investment: return "Inwestycyjne"
+        case .protection: return "Majątkowe i inne"
+        }
+    }
 }
 
 struct InsuranceBeneficiary: Identifiable, Codable, Equatable {
@@ -24,10 +31,16 @@ struct InsurancePolicy: Identifiable, Codable, Equatable {
     var beneficiaries: [InsuranceBeneficiary]
     var type: InsurancePolicyType? = nil
     var investment: InsuranceInvestment? = nil
+    /// Amount of a single payment. Monthly for life policies; protection policies pay it
+    /// every `premiumFrequency`. The name is kept for compatibility with saved budgets.
     var monthlyPremiumCents: Int? = nil
     var premiumStartMonth: String? = nil
     var premiumEndMonth: String? = nil
     var paidPremiumMonths: Set<String>? = nil
+    var coverages: [InsuranceCoverage]? = nil
+    var coverStartDate: String? = nil // yyyy-MM-dd, protection policies only
+    var coverEndDate: String? = nil
+    var premiumFrequency: PremiumFrequency? = nil
 
     var effectiveType: InsurancePolicyType {
         if let type { return type }
@@ -63,6 +76,7 @@ struct InsurancePolicy: Identifiable, Codable, Equatable {
         } &&
         (beneficiaries.isEmpty || beneficiaries.reduce(0) { $0 + $1.shareBasisPoints } == 10_000) &&
         (investment?.isValid ?? true) &&
+        hasValidProtectionTerms &&
         (monthlyPremiumCents.map { $0 >= 0 } ?? true) &&
         (premiumStartMonth.map(Self.isValidMonth) ?? true) &&
         (premiumEndMonth.map(Self.isValidMonth) ?? true) &&

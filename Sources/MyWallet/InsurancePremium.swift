@@ -28,6 +28,11 @@ extension InsurancePolicy {
         } else {
             if let premiumStartMonth, month < premiumStartMonth { return nil }
             if let premiumEndMonth, month > premiumEndMonth { return nil }
+            if effectiveType == .protection {
+                guard let premiumStartMonth, let last = lastProtectionPremiumMonth, month <= last,
+                      let start = Self.monthIndex(premiumStartMonth), let current = Self.monthIndex(month),
+                      (current - start) % (premiumFrequency ?? .monthly).intervalMonths == 0 else { return nil }
+            }
             amount = monthlyPremiumCents
         }
         guard let amount, amount > 0 else { return nil }

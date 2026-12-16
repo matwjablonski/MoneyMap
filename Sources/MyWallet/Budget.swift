@@ -51,6 +51,7 @@ struct BudgetDocument: Codable {
     var stockPositions: [StockPosition]? = nil
     var stockInstruments: [StockInstrument]? = nil
     var insurancePolicies: [InsurancePolicy]? = nil
+    var acceptedRisks: [AcceptedRisk]? = nil
     var familyMembers: [FamilyMember]? = nil
     var ownershipAssignments: [OwnershipAssignment]? = nil
     var stockAllocationTargets: [StockAllocationTargetPlan]? = nil
