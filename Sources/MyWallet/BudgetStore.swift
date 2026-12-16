@@ -171,8 +171,7 @@ final class BudgetStore: ObservableObject {
         self.privateDataDirectory = privateDataDirectory ?? configuredDirectory.flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true)
         }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MyWallet", isDirectory: true)
+        let base = AppDataLocation.directory
         self.localBudgetURL = localBudgetURL ?? defaultBudgetURL ?? fileURL
             ?? base.appendingPathComponent("budget.json")
         self.localBackupDirectory = localBackupDirectory ?? fileURL?.deletingLastPathComponent() ?? base

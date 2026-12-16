@@ -191,7 +191,7 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let local = root.appendingPathComponent("budget.json")
     try JSONEncoder().encode(storageSample(reserve: 700)).write(to: local)
-    let store = BudgetStore(defaultBudgetURL: local)
+    let store = BudgetStore(localBackupDirectory: root, defaultBudgetURL: local)
     #expect(store.isLoadBlocked)
     store.retryLoad()
     #expect(store.isLoadBlocked)
@@ -206,10 +206,25 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     try JSONEncoder().encode(storageSample(reserve: 900))
         .write(to: cloud.appendingPathComponent("budget.json"))
     try ScopedBudgetFolder.remember(cloud)
-    let restarted = BudgetStore(defaultBudgetURL: local)
+    let restarted = BudgetStore(localBackupDirectory: root, defaultBudgetURL: local)
     await restarted.waitForSelectedBudgetLoad()
     #expect(!restarted.isLoadBlocked)
     #expect(restarted.usesSelectedFolder)
     #expect(restarted.document.reserve["2026-12"] == 900)
     await restarted.waitForRemoteSaves()
+}
+
+@Test func testRunsNeverResolveTheRealDataFolder() {
+    #expect(AppDataLocation.isRunningTests(ProcessInfo.processInfo))
+    #expect(!AppDataLocation.isInsideRealDirectory(AppDataLocation.directory))
+    #expect(!AppDataLocation.isInsideRealDirectory(PerformanceModel.defaultCacheURL))
+    let real = AppDataLocation.realDirectory
+    #expect(AppDataLocation.isInsideRealDirectory(real.appendingPathComponent("budget.json")))
+    let pointedAtReal = AppDataLocation.resolve(
+        environment: [AppDataLocation.overrideVariable: real.path], runningTests: true)
+    #expect(!AppDataLocation.isInsideRealDirectory(pointedAtReal))
+    #expect(AppDataLocation.resolve(environment: [:], runningTests: false) == real)
+    let elsewhere = FileManager.default.temporaryDirectory.appendingPathComponent("elsewhere", isDirectory: true)
+    #expect(AppDataLocation.resolve(environment: [AppDataLocation.overrideVariable: elsewhere.path],
+                                    runningTests: true).path == elsewhere.standardizedFileURL.path)
 }

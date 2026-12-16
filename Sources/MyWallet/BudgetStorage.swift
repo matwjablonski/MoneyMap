@@ -1,5 +1,48 @@
 import Foundation
 
+/// The app's own data folder (`~/Library/Application Support/MyWallet`): local budget,
+/// backups and caches. Test runs never get the real folder.
+enum AppDataLocation {
+    /// Points the data folder elsewhere; `scripts/test.sh` sets it to a fresh temporary folder.
+    static let overrideVariable = "MYWALLET_APP_SUPPORT_DIR"
+
+    static var realDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MyWallet", isDirectory: true)
+    }
+
+    static let directory: URL = resolve(environment: ProcessInfo.processInfo.environment,
+                                        runningTests: isRunningTests(ProcessInfo.processInfo))
+
+    /// A test run gets the override, or a per-process temporary folder, but never the real folder.
+    static func resolve(environment: [String: String], runningTests: Bool) -> URL {
+        let override = environment[overrideVariable].flatMap {
+            $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+        }
+        guard runningTests else { return override ?? realDirectory }
+        if let override, !isInsideRealDirectory(override) { return override }
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("MyWalletTests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    }
+
+    static func isInsideRealDirectory(_ url: URL) -> Bool {
+        let real = realDirectory.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let candidate = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return candidate.starts(with: real)
+    }
+
+    /// XCTest (Xcode, `xctest`) and Swift Testing under SwiftPM (`swiftpm-testing-helper`
+    /// loading a `.xctest` bundle) both count as test runs.
+    static func isRunningTests(_ process: ProcessInfo) -> Bool {
+        let environment = process.environment
+        if environment["XCTestConfigurationFilePath"] != nil || environment["XCTestSessionIdentifier"] != nil
+            || environment["XCTestBundlePath"] != nil { return true }
+        if NSClassFromString("XCTestCase") != nil { return true }
+        if ["swiftpm-testing-helper", "xctest"].contains(process.processName) { return true }
+        return process.arguments.contains { $0.hasSuffix(".xctest") || $0.contains(".xctest/") }
+    }
+}
+
 private enum StorageBookmark {
     static let key = "MoneyMap.selectedBudgetFolderBookmark"
 }

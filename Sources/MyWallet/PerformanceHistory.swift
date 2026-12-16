@@ -278,9 +278,7 @@ final class PerformanceModel: ObservableObject {
     private let references: any ReferenceRateFetching
 
     nonisolated static var defaultCacheURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MyWallet", isDirectory: true)
-            .appendingPathComponent("market-history.json")
+        AppDataLocation.directory.appendingPathComponent("market-history.json")
     }
 
     init(cacheURL: URL = PerformanceModel.defaultCacheURL,
