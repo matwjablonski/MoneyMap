@@ -75,6 +75,25 @@ private struct ProtectionAreaSheet: View {
     @EnvironmentObject private var store: BudgetStore
     @Environment(\.dismiss) private var dismiss
     let area: ProtectionArea
+    /// Notes as typed, keyed by asset id ("" for the whole area), so closing the sheet can save them.
+    @State private var notes: [String: String] = [:]
+
+    private func note(for assetID: String?) -> Binding<String> {
+        Binding(get: { notes[assetID ?? ""] ?? stored(for: assetID) ?? "" },
+                set: { notes[assetID ?? ""] = $0 })
+    }
+
+    private func stored(for assetID: String?) -> String? {
+        store.document.acceptedRisks?.first { $0.area == area && $0.assetID == assetID }?.note
+    }
+
+    private func close() {
+        for (key, note) in notes {
+            let assetID = key.isEmpty ? nil : key
+            if stored(for: assetID) != nil { store.setAcceptedRisk(area: area, assetID: assetID, note: note) }
+        }
+        dismiss()
+    }
 
     var body: some View {
         let day = ProtectionDay.today()
@@ -96,12 +115,14 @@ private struct ProtectionAreaSheet: View {
                             } else {
                                 AcceptedRiskEditor(title: "\(asset.name) — bez polisy",
                                                    toggle: "Akceptuję to ryzyko",
-                                                   area: area, assetID: asset.id, stored: asset.acceptedNote)
+                                                   area: area, assetID: asset.id, stored: asset.acceptedNote,
+                                                   note: note(for: asset.id))
                             }
                         }
                         Divider()
                         AcceptedRiskEditor(title: "Cały obszar", toggle: "Akceptuję ryzyko w całym obszarze",
-                                           area: area, assetID: nil, stored: row.acceptedNote)
+                                           area: area, assetID: nil, stored: row.acceptedNote,
+                                           note: note(for: nil))
                     }
                 }
                 .padding(24)
@@ -109,7 +130,7 @@ private struct ProtectionAreaSheet: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Gotowe") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Gotowe") { close() }.keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
@@ -159,7 +180,7 @@ private struct AcceptedRiskEditor: View {
     let area: ProtectionArea
     let assetID: String?
     let stored: String?
-    @State private var note = ""
+    @Binding var note: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -178,6 +199,5 @@ private struct AcceptedRiskEditor: View {
                 }
             }
         }
-        .onAppear { note = stored ?? "" }
     }
 }

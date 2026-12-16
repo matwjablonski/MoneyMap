@@ -120,13 +120,17 @@ extension InsurancePolicy {
         }
     }
 
-    /// Last month ("yyyy-MM") in which a premium of this term can fall due. A term ending on
-    /// 14 March 2027 is paid for up to February: March 2027 belongs to the renewal.
-    var lastProtectionPremiumMonth: String? {
-        guard let coverStartDate, let coverEndDate, let end = ProtectionDay.date(coverEndDate),
-              let following = ProtectionDay.calendar.date(byAdding: .day, value: 1, to: end),
-              let last = ProtectionDay.calendar.date(byAdding: .month, value: -1, to: following) else { return nil }
-        return max(String(ProtectionDay.text(last).prefix(7)), String(coverStartDate.prefix(7)))
+    /// Number of payments for this term. It depends only on the term's length, so paying in
+    /// advance or with a delay moves the payments without adding or dropping any.
+    var protectionPaymentCount: Int? {
+        let calendar = ProtectionDay.calendar
+        guard let coverStartDate, let start = ProtectionDay.date(coverStartDate),
+              let coverEndDate, let end = ProtectionDay.date(coverEndDate), start <= end,
+              let following = calendar.date(byAdding: .day, value: 1, to: end) else { return nil }
+        let length = calendar.dateComponents([.month, .day], from: start, to: following)
+        let months = (length.month ?? 0) + ((length.day ?? 0) > 0 ? 1 : 0)
+        let interval = (premiumFrequency ?? .monthly).intervalMonths
+        return max(1, (months + interval - 1) / interval)
     }
 
     var hasValidProtectionTerms: Bool {
@@ -255,7 +259,7 @@ enum ProtectionMap {
         }
         let uninsured = assetRows.filter { !$0.isInsured }
         let unresolved = areaNote == nil ? uninsured.filter { $0.acceptedNote == nil } : []
-        let acceptedNames = uninsured.filter { $0.acceptedNote != nil }.map(\.name)
+        let acceptedNames = uninsured.filter { areaNote != nil || $0.acceptedNote != nil }.map(\.name)
 
         let status: ProtectionStatus
         let subtitle: String

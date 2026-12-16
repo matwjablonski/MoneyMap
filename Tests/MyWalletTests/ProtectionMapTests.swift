@@ -60,11 +60,32 @@ private func row(_ area: ProtectionArea, _ document: BudgetDocument,
     #expect(policy.premiumCents(in: "2027-11") == nil)
 }
 
-@Test func premiumPaidInAdvanceAndCoverWithinOneMonthAreStillDue() {
-    let advance = protectionPolicy(firstPayment: "2026-02")
-    #expect(advance.premiumCents(in: "2026-02") == 120_000)
-    let short = protectionPolicy(start: "2026-03-10", end: "2026-03-20")
-    #expect(short.premiumCents(in: "2026-03") == 120_000)
+private func dueMonths(_ policy: InsurancePolicy) -> [String] {
+    (2025...2029).flatMap { year in (1...12).map { String(format: "%04d-%02d", year, $0) } }
+        .filter { policy.premiumCents(in: $0) != nil }
+}
+
+/// The number of payments follows from the length of the term, wherever the first one falls.
+@Test(arguments: [
+    ("2027-01-01", "2027-12-31", PremiumFrequency.annual, "2026-12", ["2026-12"]),
+    ("2026-03-15", "2027-03-14", .annual, "2026-02", ["2026-02"]),
+    ("2026-03-15", "2027-03-14", .annual, "2027-03", ["2027-03"]),
+    ("2026-03-15", "2027-03-14", .semiannual, "2026-02", ["2026-02", "2026-08"]),
+    ("2026-03-15", "2027-03-14", .quarterly, "2026-02", ["2026-02", "2026-05", "2026-08", "2026-11"]),
+    ("2026-03-15", "2027-03-14", .monthly, "2026-04",
+     ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09",
+      "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]),
+    ("2026-03-10", "2026-03-20", .annual, "2026-03", ["2026-03"])
+]) func paymentCountFollowsTheTermLength(start: String, end: String, frequency: PremiumFrequency,
+                                         first: String, expected: [String]) {
+    #expect(dueMonths(protectionPolicy(start: start, end: end, frequency: frequency, firstPayment: first)) == expected)
+}
+
+@Test(arguments: PremiumFrequency.allCases, ["2026-02", "2026-03", "2026-04"])
+func renewalPaymentsNeverOverlapThePreviousTerm(frequency: PremiumFrequency, first: String) throws {
+    let policy = protectionPolicy(frequency: frequency, firstPayment: first)
+    let renewed = try #require(policy.renewed(id: "next"))
+    #expect(Set(dueMonths(policy)).isDisjoint(with: dueMonths(renewed)))
 }
 
 @Test func annualPremiumEntersExpensesInFullAndCanBePaid() {
@@ -184,6 +205,7 @@ private func row(_ area: ProtectionArea, _ document: BudgetDocument,
     document.insurancePolicies = [protectionPolicy(coverages: [coverage(.realEstate, "Mury", asset: "a")])]
     _ = document.setAcceptedRisk(area: .realEstate, assetID: nil, note: "")
     #expect(row(.realEstate, document).status == .active)
+    #expect(row(.realEstate, document).subtitle == "Mury · ryzyko akceptowane: Krótka 2")
 }
 
 @Test func vehicleAmountIsTheCascoSumOnly() {

@@ -76,7 +76,7 @@ struct ProtectionPolicyFields: View {
             LabeledContent("Pierwsza płatność (RRRR-MM)") {
                 TextField("np. 2026-03", text: $firstPayment)
             }
-            Text("Składka pojawi się w wydatkach w całości w miesiącu płatności, do końca okresu ochrony. Jeśli masz już tę składkę wpisaną ręcznie w wydatkach, usuń tamtą pozycję, bo policzy się dwa razy. Zmiana kwoty przelicza też przeszłe płatności tej polisy; cenę na kolejny okres wpisz przez „Odnów”.")
+            Text("Składka pojawi się w wydatkach w całości w miesiącu płatności. Liczba płatności wynika z długości okresu ochrony. Jeśli masz już tę składkę wpisaną ręcznie w wydatkach, usuń tamtą pozycję, bo policzy się dwa razy. Zmiana kwoty przelicza też przeszłe płatności tej polisy; cenę na kolejny okres wpisz przez „Odnów”.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
