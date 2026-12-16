@@ -7,6 +7,12 @@ extension BudgetStore {
         }
     }
 
+    func unmarkInsurancePremiumPaid(entryID: String, in month: String) {
+        if document.unmarkPlannedInsurancePremiumPaid(entryID: entryID, in: month) {
+            save()
+        }
+    }
+
     func removeEntry(id: String, from month: String) {
         if document.removeEntry(id: id, from: month) {
             save()

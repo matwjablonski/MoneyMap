@@ -24,6 +24,10 @@ struct InsurancePolicy: Identifiable, Codable, Equatable {
     var beneficiaries: [InsuranceBeneficiary]
     var type: InsurancePolicyType? = nil
     var investment: InsuranceInvestment? = nil
+    var monthlyPremiumCents: Int? = nil
+    var premiumStartMonth: String? = nil
+    var premiumEndMonth: String? = nil
+    var paidPremiumMonths: Set<String>? = nil
 
     var effectiveType: InsurancePolicyType {
         if let type { return type }
@@ -58,7 +62,17 @@ struct InsurancePolicy: Identifiable, Codable, Equatable {
             (1...10_000).contains($0.shareBasisPoints)
         } &&
         (beneficiaries.isEmpty || beneficiaries.reduce(0) { $0 + $1.shareBasisPoints } == 10_000) &&
-        (investment?.isValid ?? true)
+        (investment?.isValid ?? true) &&
+        (monthlyPremiumCents.map { $0 >= 0 } ?? true) &&
+        (premiumStartMonth.map(Self.isValidMonth) ?? true) &&
+        (premiumEndMonth.map(Self.isValidMonth) ?? true) &&
+        ((premiumStartMonth ?? "") <= (premiumEndMonth ?? "9999-12"))
+    }
+
+    static func isValidMonth(_ text: String) -> Bool {
+        guard text.count == 7, text.dropFirst(4).first == "-",
+              Int(text.prefix(4)) != nil, let month = Int(text.suffix(2)) else { return false }
+        return (1...12).contains(month)
     }
 }
 
