@@ -94,9 +94,10 @@ extension BudgetStore {
         let previousSymbol = document.allCryptoAssets.first(where: { $0.id == asset.id })?.symbol
         guard document.upsertCryptoAsset(asset) else { return false }
         if previousSymbol != nil && previousSymbol != asset.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
-            cryptoPriceRevisions[asset.id, default: 0] += 1
+            let key = ContextScopedID(contextID: activeContextID, id: asset.id)
+            cryptoPriceRevisions[key, default: 0] += 1
             attemptedAutomaticCryptoIDs.remove(asset.id)
-            activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: asset.id))
+            activeCryptoRequests.removeValue(forKey: key)
             refreshingCryptoIDs.remove(asset.id)
             cryptoPriceErrors.removeValue(forKey: asset.id)
         }
@@ -106,9 +107,10 @@ extension BudgetStore {
 
     func removeCryptoAsset(id: String) {
         if document.removeCryptoAsset(id: id) {
-            cryptoPriceRevisions[id, default: 0] += 1
+            let key = ContextScopedID(contextID: activeContextID, id: id)
+            cryptoPriceRevisions[key, default: 0] += 1
             attemptedAutomaticCryptoIDs.remove(id)
-            activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: id))
+            activeCryptoRequests.removeValue(forKey: key)
             refreshingCryptoIDs.remove(id)
             cryptoPriceErrors.removeValue(forKey: id)
             save()
@@ -123,7 +125,7 @@ extension BudgetStore {
 
     func upsertStockInstrument(_ instrument: StockInstrument) -> Bool {
         guard document.upsertStockInstrument(instrument) else { return false }
-        stockPriceRevisions[instrument.id, default: 0] += 1
+        stockPriceRevisions[ContextScopedID(contextID: activeContextID, id: instrument.id), default: 0] += 1
         stockPriceErrors.removeValue(forKey: instrument.id)
         save()
         return true
@@ -131,7 +133,7 @@ extension BudgetStore {
 
     func removeStockInstrument(id: String) {
         if document.removeStockInstrument(id: id) {
-            stockPriceRevisions[id, default: 0] += 1
+            stockPriceRevisions[ContextScopedID(contextID: activeContextID, id: id), default: 0] += 1
             stockPriceErrors.removeValue(forKey: id)
             save()
         }

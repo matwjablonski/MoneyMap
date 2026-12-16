@@ -85,6 +85,12 @@ extension BudgetStore {
 
     private func activate(_ id: String) {
         applyActiveContext(id)
+        resetContextTransientState()
+    }
+
+    /// Clears what belonged to the previously shown context; also used when a rollback or reload
+    /// falls back to the personal context.
+    func resetContextTransientState() {
         goldPriceError = nil
         silverPriceError = nil
         cryptoPriceErrors = [:]

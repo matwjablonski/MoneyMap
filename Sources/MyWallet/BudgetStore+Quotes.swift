@@ -1,18 +1,29 @@
 import Foundation
 
 extension BudgetStore {
+    /// Returned (never published) when a refresh applied no value because another refresh of the same
+    /// item was already running or the data changed during the download.
+    static let discardedQuoteMessage = "Wynik odrzucony — dane zmieniły się w trakcie pobierania."
+
     /// Each refresh below works on one context: `contextID`, or the context active when it starts.
     /// Results are written only there, and published progress and errors are updated only while that
-    /// context is the active one. The returned message is the error (nil on success), so a caller sees
-    /// the outcome even when the user has switched to another context in the meantime.
+    /// context is the active one. The returned message tells a caller the outcome even when the user
+    /// has switched to another context in the meantime:
+    /// - nil: this call stored a fresh value, or there was nothing to refresh when it started
+    ///   (no such item, no gold/silver, an amount already converted, dividends still recent or a failed dividend
+    ///   download still waiting before a retry);
+    /// - `discardedQuoteMessage`: no value was applied because a refresh of the same item in the same
+    ///   context was already running, or the data changed during the download (a manual price, a
+    ///   changed symbol, a removed item or context); the published error state is left as it was;
+    /// - any other text: the error, also published while the context is active.
     @discardableResult
     func refreshInvestmentIncomeRate(id: String, in contextID: String? = nil) async -> String? {
         let contextID = contextID ?? activeContextID
         let request = ContextScopedID(contextID: contextID, id: id)
         guard let original = document(in: contextID)?.allInvestmentIncome.first(where: { $0.id == id }),
               original.currency != .pln, original.amountPLNCents == nil,
-              let paymentDate = LoanDates.formatter.date(from: original.date),
-              !investmentIncomeRateRequests.contains(request) else { return nil }
+              let paymentDate = LoanDates.formatter.date(from: original.date) else { return nil }
+        guard !investmentIncomeRateRequests.contains(request) else { return Self.discardedQuoteMessage }
         investmentIncomeRateRequests.insert(request)
         if contextID == activeContextID {
             refreshingInvestmentIncomeRateIDs.insert(id)
@@ -35,7 +46,7 @@ extension BudgetStore {
                 throw StockFXError.invalidResponse
             }
             guard let current = document(in: contextID)?.allInvestmentIncome.first(where: { $0.id == id }),
-                  current == original else { return nil }
+                  current == original else { return Self.discardedQuoteMessage }
             guard let amountPLN = quote.convertedCents(current.amountCents) else {
                 throw StockFXError.invalidResponse
             }
@@ -63,7 +74,7 @@ extension BudgetStore {
         document.gold?.quotedPricePerGramCents = nil
         document.gold?.quoteDate = nil
         document.gold?.quoteSource = .manual
-        goldPriceRevision += 1
+        goldPriceRevisions[activeContextID, default: 0] += 1
         goldPriceError = nil
         save()
     }
@@ -78,13 +89,14 @@ extension BudgetStore {
     @discardableResult
     func refreshGoldPrice(in contextID: String? = nil) async -> String? {
         let contextID = contextID ?? activeContextID
-        guard document(in: contextID)?.gold != nil, !goldRefreshContextIDs.contains(contextID) else { return nil }
+        guard document(in: contextID)?.gold != nil else { return nil }
+        guard !goldRefreshContextIDs.contains(contextID) else { return Self.discardedQuoteMessage }
         goldRefreshContextIDs.insert(contextID)
         if contextID == activeContextID {
             isRefreshingGoldPrice = true
             goldPriceError = nil
         }
-        let revision = goldPriceRevision
+        let revision = goldPriceRevisions[contextID, default: 0]
         defer {
             goldRefreshContextIDs.remove(contextID)
             if contextID == activeContextID { isRefreshingGoldPrice = false }
@@ -95,7 +107,8 @@ extension BudgetStore {
         }
         do {
             let quote = try await goldPriceClient.fetchLatest()
-            guard goldPriceRevision == revision, let gold = document(in: contextID)?.gold else { return nil }
+            guard goldPriceRevisions[contextID, default: 0] == revision,
+                  let gold = document(in: contextID)?.gold else { return Self.discardedQuoteMessage }
             if gold.effectiveQuoteSource == .nbp, let currentDate = gold.quoteDate, quote.date < currentDate {
                 return report("NBP zwrócił starsze notowanie. Zachowano dotychczasowy kurs.")
             }
@@ -104,8 +117,8 @@ extension BudgetStore {
                 guard document.gold != nil else { return false }
                 document.gold?.applyNBPQuote(quote)
                 return true
-            }) else { return nil }
-            goldPriceRevision += 1
+            }) else { return Self.discardedQuoteMessage }
+            goldPriceRevisions[contextID, default: 0] += 1
             save()
             return nil
         } catch {
@@ -117,8 +130,8 @@ extension BudgetStore {
     @discardableResult
     func refreshStockPrices(in contextID: String? = nil) async -> String? {
         let contextID = contextID ?? activeContextID
-        guard !stockRefreshContextIDs.contains(contextID),
-              let ids = document(in: contextID)?.allStockInstruments.map(\.id), !ids.isEmpty else { return nil }
+        guard let ids = document(in: contextID)?.allStockInstruments.map(\.id), !ids.isEmpty else { return nil }
+        guard !stockRefreshContextIDs.contains(contextID) else { return Self.discardedQuoteMessage }
         stockRefreshContextIDs.insert(contextID)
         if contextID == activeContextID { isRefreshingStockPrices = true }
         defer {
@@ -143,7 +156,8 @@ extension BudgetStore {
         guard let instrument = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }) else {
             return nil
         }
-        let revision = stockPriceRevisions[id, default: 0]
+        let revisionKey = ContextScopedID(contextID: contextID, id: id)
+        let revision = stockPriceRevisions[revisionKey, default: 0]
         let lookup = (instrument.quoteSymbol ?? instrument.symbol)
             .trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if contextID == activeContextID { stockPriceErrors.removeValue(forKey: id) }
@@ -159,10 +173,10 @@ extension BudgetStore {
             } else {
                 fx = try await stockFXRateClient.fetchRate(currency: quote.currency, on: quote.marketTime)
             }
-            guard stockPriceRevisions[id, default: 0] == revision,
+            guard stockPriceRevisions[revisionKey, default: 0] == revision,
                   let current = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }),
                   (current.quoteSymbol ?? current.symbol).trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(lookup) == .orderedSame else { return nil }
+                    .caseInsensitiveCompare(lookup) == .orderedSame else { return Self.discardedQuoteMessage }
             if let previous = current.quoteTimestamp,
                let previousDate = ISO8601DateFormatter().date(from: previous),
                current.quoteCurrency != nil, quote.marketTime < previousDate {
@@ -180,13 +194,15 @@ extension BudgetStore {
             updated.quoteTimestamp = ISO8601DateFormatter().string(from: quote.marketTime)
             updated.quoteExchange = quote.exchange
             updated.exchangeRateDate = fx?.effectiveDate
-            guard updateDocument(in: contextID, { $0.upsertStockInstrument(updated) }) else { return nil }
-            stockPriceRevisions[id, default: 0] += 1
+            guard updateDocument(in: contextID, { $0.upsertStockInstrument(updated) }) else {
+                return Self.discardedQuoteMessage
+            }
+            stockPriceRevisions[revisionKey, default: 0] += 1
             save()
             startDividendRefresh(instrumentID: id, lookup: lookup, in: contextID)
             return nil
         } catch {
-            guard stockPriceRevisions[id, default: 0] == revision else { return nil }
+            guard stockPriceRevisions[revisionKey, default: 0] == revision else { return Self.discardedQuoteMessage }
             return report("\(error.localizedDescription)")
         }
     }
@@ -234,7 +250,7 @@ extension BudgetStore {
         }
         guard var current = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }),
               (current.quoteSymbol ?? current.symbol).trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(lookup) == .orderedSame else { return nil }
+                .caseInsensitiveCompare(lookup) == .orderedSame else { return Self.discardedQuoteMessage }
         dividendFailures.removeValue(forKey: key)
         // An empty answer for a company with stored payments is more likely a degraded response than
         // a real stop; keep the stored payments (a real stop still shows once they age out).
@@ -242,7 +258,9 @@ extension BudgetStore {
         current.dividends = DividendHistory(payments: kept,
                                             fetchedAt: ISO8601DateFormatter().string(from: Date()),
                                             isComplete: true)
-        guard updateDocument(in: contextID, { $0.upsertStockInstrument(current) }) else { return nil }
+        guard updateDocument(in: contextID, { $0.upsertStockInstrument(current) }) else {
+            return Self.discardedQuoteMessage
+        }
         save()
         return nil
     }
@@ -255,8 +273,9 @@ extension BudgetStore {
                   asset.quoteFetchedAt = nil
                   return true
               }) else { return false }
-        cryptoPriceRevisions[id, default: 0] += 1
-        activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: id))
+        let key = ContextScopedID(contextID: activeContextID, id: id)
+        cryptoPriceRevisions[key, default: 0] += 1
+        activeCryptoRequests.removeValue(forKey: key)
         refreshingCryptoIDs.remove(id)
         cryptoPriceErrors.removeValue(forKey: id)
         save()
@@ -276,8 +295,8 @@ extension BudgetStore {
         let contextID = contextID ?? activeContextID
         let request = ContextScopedID(contextID: contextID, id: id)
         guard let asset = document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id }) else { return nil }
-        let revision = cryptoPriceRevisions[id, default: 0]
-        guard activeCryptoRequests[request] != revision else { return nil }
+        let revision = cryptoPriceRevisions[request, default: 0]
+        guard activeCryptoRequests[request] != revision else { return Self.discardedQuoteMessage }
         activeCryptoRequests[request] = revision
         if contextID == activeContextID {
             refreshingCryptoIDs.insert(id)
@@ -291,9 +310,9 @@ extension BudgetStore {
         }
         do {
             let quote = try await cryptoPriceClient.fetchPrice(symbol: asset.symbol)
-            guard cryptoPriceRevisions[id, default: 0] == revision,
+            guard cryptoPriceRevisions[request, default: 0] == revision,
                   document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id })?.symbol == quote.symbol
-            else { return nil }
+            else { return Self.discardedQuoteMessage }
             guard updateDocument(in: contextID, { document in
                 document.updateCryptoAsset(id: id, { saved in
                     saved.pricePerUnitPLNUnits = quote.pricePerUnitPLNUnits
@@ -301,14 +320,14 @@ extension BudgetStore {
                     saved.quoteFetchedAt = quote.fetchedAt
                     return true
                 })
-            }) else { return nil }
-            cryptoPriceRevisions[id, default: 0] += 1
+            }) else { return Self.discardedQuoteMessage }
+            cryptoPriceRevisions[request, default: 0] += 1
             save()
             return nil
         } catch {
-            guard cryptoPriceRevisions[id, default: 0] == revision,
+            guard cryptoPriceRevisions[request, default: 0] == revision,
                   document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id })?.symbol == asset.symbol
-            else { return nil }
+            else { return Self.discardedQuoteMessage }
             let message = "Nie udało się pobrać kursu \(asset.symbol): \(error.localizedDescription). Zachowano zapisany kurs."
             if contextID == activeContextID { cryptoPriceErrors[id] = message }
             return message
@@ -322,7 +341,7 @@ extension BudgetStore {
         document.silver?.quoteDate = nil
         document.silver?.exchangeRateDate = nil
         document.silver?.quoteSource = .manual
-        silverPriceRevision += 1
+        silverPriceRevisions[activeContextID, default: 0] += 1
         silverPriceError = nil
         save()
     }
@@ -337,13 +356,14 @@ extension BudgetStore {
     @discardableResult
     func refreshSilverPrice(in contextID: String? = nil) async -> String? {
         let contextID = contextID ?? activeContextID
-        guard document(in: contextID)?.silver != nil, !silverRefreshContextIDs.contains(contextID) else { return nil }
+        guard document(in: contextID)?.silver != nil else { return nil }
+        guard !silverRefreshContextIDs.contains(contextID) else { return Self.discardedQuoteMessage }
         silverRefreshContextIDs.insert(contextID)
         if contextID == activeContextID {
             isRefreshingSilverPrice = true
             silverPriceError = nil
         }
-        let revision = silverPriceRevision
+        let revision = silverPriceRevisions[contextID, default: 0]
         defer {
             silverRefreshContextIDs.remove(contextID)
             if contextID == activeContextID { isRefreshingSilverPrice = false }
@@ -354,7 +374,8 @@ extension BudgetStore {
         }
         do {
             let quote = try await silverPriceClient.fetchLatest()
-            guard silverPriceRevision == revision, let silver = document(in: contextID)?.silver else { return nil }
+            guard silverPriceRevisions[contextID, default: 0] == revision,
+                  let silver = document(in: contextID)?.silver else { return Self.discardedQuoteMessage }
             if silver.effectiveQuoteSource == .silverSpot,
                let currentTime = silver.quoteDate,
                let current = SilverSpotClient.parseTimestamp(currentTime),
@@ -366,8 +387,8 @@ extension BudgetStore {
                 guard document.silver != nil else { return false }
                 document.silver?.applySilverQuote(quote)
                 return true
-            }) else { return nil }
-            silverPriceRevision += 1
+            }) else { return Self.discardedQuoteMessage }
+            silverPriceRevisions[contextID, default: 0] += 1
             save()
             return nil
         } catch {

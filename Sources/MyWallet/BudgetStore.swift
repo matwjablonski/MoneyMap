@@ -51,7 +51,7 @@ final class BudgetStore: ObservableObject {
             if file.context(id: activeContextID) == nil {
                 activeContextID = FinanceContext.personalID
                 preferences.set(FinanceContext.personalID, forKey: Self.activeContextKey)
-                syncQuoteRefreshState()
+                resetContextTransientState()
             }
         }
     }
@@ -128,7 +128,9 @@ final class BudgetStore: ObservableObject {
     let cryptoPriceClient: any CryptoPriceFetching
     let stockMarketPriceClient: any StockMarketPriceFetching
     let stockFXRateClient: any StockFXRateFetching
-    var stockPriceRevisions: [String: Int] = [:]
+    /// Revisions per context (and item) discard a download when its data changed meanwhile;
+    /// refreshes in different contexts never discard each other.
+    var stockPriceRevisions: [ContextScopedID: Int] = [:]
     /// In-flight dividend downloads and the time of the last failed one, per instrument in a context.
     var dividendRefreshTasks: [ContextScopedID: Task<Void, Never>] = [:]
     var dividendFailures: [ContextScopedID: Date] = [:]
@@ -139,9 +141,9 @@ final class BudgetStore: ObservableObject {
     var investmentIncomeRateRequests: Set<ContextScopedID> = []
     var attemptedAutomaticGoldPrice = false
     var attemptedAutomaticSilverPrice = false
-    var goldPriceRevision = 0
-    var silverPriceRevision = 0
-    var cryptoPriceRevisions: [String: Int] = [:]
+    var goldPriceRevisions: [String: Int] = [:]
+    var silverPriceRevisions: [String: Int] = [:]
+    var cryptoPriceRevisions: [ContextScopedID: Int] = [:]
     var attemptedAutomaticCryptoIDs: Set<String> = []
     var activeCryptoRequests: [ContextScopedID: Int] = [:]
 
