@@ -158,3 +158,22 @@ import Testing
     #expect(policy.premiumCents(in: "2026-01") == nil)
     #expect(!policy.hasPremium)
 }
+
+@Test func terminationBenefitAddsLastKnownNonGuaranteedProfitWithoutAccumulating() {
+    func terms(_ year: Int, profit: Int?) -> InsuranceYearTerms {
+        InsuranceYearTerms(year: year, baseSurrenderCents: 1_000_000, monthlyIncreaseCents: 0,
+                           bonusShareBasisPoints: 0, nonGuaranteedProfitCents: profit)
+    }
+    let years = [terms(4, profit: 0), terms(2, profit: 150_000), terms(1, profit: 100_000),
+                 terms(3, profit: nil), terms(5, profit: nil)]
+    let investment = InsuranceInvestment(startDate: "2026-01-01", endDate: "2030-12-31",
+                                         guaranteeBasis: .policyValue, years: years)
+    let expected = [1: 1_100_000, 2: 1_150_000, 3: 1_150_000, 4: 1_000_000, 5: 1_000_000]
+    for row in years {
+        #expect(investment.terminationBenefitCents(for: row, monthsElapsed: 0) == expected[row.year])
+    }
+
+    var unknown = investment
+    unknown.years = [terms(1, profit: nil), terms(2, profit: 150_000)]
+    #expect(unknown.terminationBenefitCents(for: unknown.years[0], monthsElapsed: 0) == 1_000_000)
+}

@@ -48,10 +48,11 @@ struct InsuranceYearTerms: Identifiable, Codable, Equatable {
             Decimal(monthlyIncreaseCents) * Decimal(monthsElapsed))
     }
 
-    func terminationBenefitCents(monthsElapsed: Int, cumulativeBonusCents: Int) -> Int? {
+    func terminationBenefitCents(monthsElapsed: Int, cumulativeBonusCents: Int,
+                                 nonGuaranteedProfitCents: Int) -> Int? {
         guard let policyValue = policyValueCents(monthsElapsed: monthsElapsed,
                                                 cumulativeBonusCents: cumulativeBonusCents) else { return nil }
-        let (sum, overflow) = policyValue.addingReportingOverflow(nonGuaranteedProfitCents ?? 0)
+        let (sum, overflow) = policyValue.addingReportingOverflow(nonGuaranteedProfitCents)
         return overflow ? nil : sum
     }
 }
@@ -138,10 +139,16 @@ struct InsuranceInvestment: Codable, Equatable {
         return year.policyValueCents(monthsElapsed: monthsElapsed, cumulativeBonusCents: bonus)
     }
 
+    /// Non-guaranteed profit share is a standing value: the latest one entered up to `year`, never a sum.
+    func lastKnownNonGuaranteedProfitCents(through year: Int) -> Int {
+        years.filter { $0.year <= year && $0.nonGuaranteedProfitCents != nil }
+            .max { $0.year < $1.year }?.nonGuaranteedProfitCents ?? 0
+    }
+
     func terminationBenefitCents(for year: InsuranceYearTerms, monthsElapsed: Int) -> Int? {
         guard let bonus = cumulativeBonusCents(through: year.year) else { return nil }
-        return year.terminationBenefitCents(monthsElapsed: monthsElapsed,
-                                           cumulativeBonusCents: bonus)
+        return year.terminationBenefitCents(monthsElapsed: monthsElapsed, cumulativeBonusCents: bonus,
+            nonGuaranteedProfitCents: lastKnownNonGuaranteedProfitCents(through: year.year))
     }
 
     var maturityValueCents: Int? {
