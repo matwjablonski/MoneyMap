@@ -15,7 +15,7 @@ private extension PerformanceComparison.Kind {
     }
 }
 
-/// Time-weighted return of one account, or of all accounts, against passive investing.
+/// Value, own capital and returns of one account, or of all accounts, against passive investing.
 struct PerformanceView: View {
     @EnvironmentObject private var store: BudgetStore
     @ObservedObject var model: PerformanceModel
@@ -88,9 +88,12 @@ struct PerformanceView: View {
 
     @ViewBuilder private var results: some View {
         let portfolio = model.portfolio(document: store.document, account: account)
+        let sources = model.benchmarkSeries
         let comparison = PerformanceComparison.build(
-            portfolio: portfolio.index, sources: model.benchmarkSeries, wig: store.document.wigHistory ?? [],
+            portfolio: portfolio.index, sources: sources, wig: store.document.wigHistory ?? [],
             range: range, today: SavingsDates.text(SavingsDates.today()))
+        let flows = store.document.investedFlows(account: account, instrumentIDs: portfolio.includedIDs)
+        let summary = store.document.investmentSummary(account: account, instrumentIDs: portfolio.includedIDs)
         if !portfolio.excludedSymbols.isEmpty {
             warning("Poza wynikiem portfela, bo brakuje notowań lub kursu waluty od pierwszego zakupu: \(portfolio.excludedSymbols.joined(separator: ", ")). Sprawdź symbol notowań i pobierz historię ponownie.")
         }
@@ -103,6 +106,12 @@ struct PerformanceView: View {
         if !portfolio.staleSymbols.isEmpty {
             warning("Notowania lub kurs waluty kończą się za wcześnie: \(portfolio.staleSymbols.joined(separator: ", ")). Wynik portfela urywa się w tym miejscu; pobierz historię ponownie. Jeśli spółka nie jest już notowana, wpisz jej sprzedaż (choćby za 0 zł).")
         }
+        PortfolioValueSection(values: portfolio.values, flows: flows, summary: summary,
+                              metrics: PortfolioValue.metrics(flows: flows, values: portfolio.values,
+                                                              index: portfolio.index,
+                                                              cpi: model.cache.cpi ?? []),
+                              start: comparison.startDate, hasInflation: model.cache.cpi != nil)
+        Text("Na tle benchmarków").font(.title3.bold())
         ForEach(comparison.notes, id: \.self) { warning($0) }
         if comparison.lines.contains(where: { $0.kind == .portfolio }) {
             if let start = comparison.startDate {
@@ -116,6 +125,21 @@ struct PerformanceView: View {
         Text("Stopa zwrotu portfela liczona czasowo (TWR): wpłaty i wypłaty nie zmieniają wyniku. Tylko akcje, bez gotówki, w PLN, z dywidendami brutto w dniu ex-dividend. MSCI World, WIG20TR, STOXX Europe 600 i TOPIX zastępują fundusze ETF, więc różnią się od indeksów m.in. o opłaty. Benchmark mieszany: 40% \(comparison.mixedUsesWIG ? "WIG" : "WIG20TR (ETF)"), 40% S&P 500 TR, 18% STOXX Europe 600, 2% TOPIX, z powrotem do wag co miesiąc.")
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+        Divider()
+        PortfolioRiskSection(portfolio: portfolio, benchmarks: riskBenchmarks(sources),
+                             rates: model.cache.referenceRates ?? [],
+                             holdings: PortfolioRisk.largestHoldings(
+                                 document: store.document, account: account,
+                                 includedIDs: portfolio.includedIDs, cache: model.cache, limit: 10))
+    }
+
+    private func riskBenchmarks(_ sources: [BenchmarkSource: [PricePoint]]) -> [PortfolioRiskSection.Benchmark] {
+        let kinds: [(PerformanceComparison.Kind, [PricePoint])] = [
+            (.msciWorld, sources[.msciWorld] ?? []), (.sp500, sources[.sp500] ?? []),
+            (.wig20, sources[.wig20] ?? []), (.wig, store.document.wigHistory ?? [])
+        ]
+        return kinds.filter { $0.0 != .wig || !$0.1.isEmpty }
+            .map { PortfolioRiskSection.Benchmark(title: $0.0.title, series: $0.1) }
     }
 
     private func chart(_ comparison: PerformanceComparison) -> some View {

@@ -69,6 +69,8 @@ struct StockTrade: Identifiable, Equatable {
     var platform: String? = nil
     var currency: StockCurrency? = nil
     var amountPLNCents: Int? = nil
+    /// Commission already contained in the amount, in the transaction currency.
+    var feeCents: Int? = nil
 
     var effectiveCurrency: StockCurrency { currency ?? .pln }
     var effectiveAmountPLNCents: Int { amountPLNCents ?? amountCents }
@@ -77,7 +79,7 @@ struct StockTrade: Identifiable, Equatable {
 extension StockTrade: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, date, kind, quantityHundredMillionthShares, quantityTenThousandthShares
-        case amountCents, platform, currency, amountPLNCents
+        case amountCents, platform, currency, amountPLNCents, feeCents
     }
 
     init(from decoder: Decoder) throws {
@@ -100,6 +102,7 @@ extension StockTrade: Codable {
         platform = try container.decodeIfPresent(String.self, forKey: .platform)
         currency = try container.decodeIfPresent(StockCurrency.self, forKey: .currency)
         amountPLNCents = try container.decodeIfPresent(Int.self, forKey: .amountPLNCents)
+        feeCents = try container.decodeIfPresent(Int.self, forKey: .feeCents)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -112,6 +115,7 @@ extension StockTrade: Codable {
         try container.encodeIfPresent(platform, forKey: .platform)
         try container.encodeIfPresent(currency, forKey: .currency)
         try container.encodeIfPresent(amountPLNCents, forKey: .amountPLNCents)
+        try container.encodeIfPresent(feeCents, forKey: .feeCents)
     }
 }
 
@@ -230,6 +234,7 @@ struct StockPosition: Identifiable, Codable, Equatable {
     private func validTrades(_ candidate: [StockTrade]) -> Bool {
         guard candidate.allSatisfy({ $0.quantityHundredMillionthShares > 0 && $0.amountCents >= 0
                                      && !$0.date.isEmpty && ($0.amountPLNCents ?? 0) >= 0
+                                     && ($0.feeCents ?? 0) >= 0
                                      && ($0.effectiveCurrency == .pln || $0.amountPLNCents != nil) })
         else { return false }
         var balances: [String: Int] = [:]

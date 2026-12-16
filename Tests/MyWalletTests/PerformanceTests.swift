@@ -309,6 +309,18 @@ private struct StubRates: FXHistoryFetching {
     }
 }
 
+private struct StubCPI: CPIFetching {
+    func fetchCPI() async throws -> [PricePoint] { points([("2026-01", 100)]) }
+}
+
+private struct StubReference: ReferenceRateFetching {
+    var fails = false
+    func fetchReferenceRates() async throws -> [PricePoint] {
+        if fails { throw StockMarketPriceError.unavailable }
+        return points([("2026-03-05", 0.0375)])
+    }
+}
+
 @MainActor @Test func historyIsDownloadedOnceAndSurvivesLaterFailures() async throws {
     var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
     let added = document.upsertStockInstrument(StockInstrument(
@@ -319,7 +331,8 @@ private struct StubRates: FXHistoryFetching {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: url) }
 
-    let model = PerformanceModel(cacheURL: url, history: StubHistory(failing: []), rates: StubRates())
+    let model = PerformanceModel(cacheURL: url, history: StubHistory(failing: []), rates: StubRates(), prices: StubCPI(),
+                                 references: StubReference())
     await model.refresh(document: document)
     #expect(model.errors.isEmpty)
     #expect(model.cache.histories["XYZ"]?.currency == "USD")
@@ -327,14 +340,24 @@ private struct StubRates: FXHistoryFetching {
     // A margin before the first purchase gives the first day a price to start from.
     #expect(model.cache.histories["XYZ"]?.prices.first?.date == "2026-02-24")
     #expect(model.cache.rates["USD"]?.isEmpty == false)
+    #expect(model.cache.cpi == points([("2026-01", 100)]))
+    #expect(model.cache.referenceRates == points([("2026-03-05", 0.0375)]))
 
-    let reopened = PerformanceModel(cacheURL: url, history: StubHistory(failing: ["XYZ"]), rates: StubRates())
+    let reopened = PerformanceModel(cacheURL: url, history: StubHistory(failing: ["XYZ"]), rates: StubRates(), prices: StubCPI(),
+                                 references: StubReference())
     #expect(reopened.cache == model.cache)
     #expect(reopened.errors.isEmpty)
     await reopened.refresh(document: document)
     #expect(reopened.errors.contains { $0.hasPrefix("XYZ") })
     #expect(reopened.cache.histories["XYZ"] != nil)
-    let afterRestart = PerformanceModel(cacheURL: url, history: StubHistory(failing: []), rates: StubRates())
+    let withoutRates = PerformanceModel(cacheURL: url, history: StubHistory(failing: []), rates: StubRates(),
+                                        prices: StubCPI(), references: StubReference(fails: true))
+    await withoutRates.refresh(document: document)
+    #expect(withoutRates.cache.referenceRates == points([("2026-03-05", 0.0375)]))
+    #expect(withoutRates.errors.contains { $0.hasPrefix("Stopa NBP:") })
+    await reopened.refresh(document: document)
+    let afterRestart = PerformanceModel(cacheURL: url, history: StubHistory(failing: []), rates: StubRates(), prices: StubCPI(),
+                                 references: StubReference())
     #expect(afterRestart.errors == reopened.errors)
 }
 

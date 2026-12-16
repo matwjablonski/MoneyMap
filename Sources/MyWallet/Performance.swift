@@ -26,6 +26,9 @@ struct PerformanceHolding {
 struct PortfolioPerformance: Equatable {
     /// Time-weighted index starting at 1 on the day before the first purchase.
     var index: [PricePoint] = []
+    /// Value of the included shares in PLN on the same days.
+    var values: [PricePoint] = []
+    var includedIDs: Set<String> = []
     var excludedSymbols: [String] = []
     /// Companies left out: split while held, with no free purchase recording the new shares.
     var unrecordedSplits: [String] = []
@@ -76,7 +79,7 @@ enum TimeWeightedReturn {
     }
 
     /// PLN for one quoted unit on the day.
-    private static func rate(_ currency: String, on date: String, fx: [String: [PricePoint]]) -> Double? {
+    static func rate(_ currency: String, on date: String, fx: [String: [PricePoint]]) -> Double? {
         let (code, divisor) = currencyCode(currency)
         if code == "PLN" { return 1 / divisor }
         return lastValue(fx[code] ?? [], onOrBefore: date).map { $0 / divisor }
@@ -91,6 +94,7 @@ enum TimeWeightedReturn {
     }
 
     private struct Position {
+        let id: String
         let symbol: String
         /// The last day the price and, for foreign shares, the exchange rate can still be used.
         let usableUntil: String
@@ -133,7 +137,7 @@ enum TimeWeightedReturn {
             } ?? pricedUntil
             let exits = abs(trades.reduce(0) { $0 + shares($1) }) < 0.000_000_01
                 && !trades.contains { $0.kind == .buy && $0.date > usableUntil }
-            let position = Position(symbol: holding.symbol, usableUntil: usableUntil, exits: exits,
+            let position = Position(id: holding.id, symbol: holding.symbol, usableUntil: usableUntil, exits: exits,
                                     trades: trades, history: history, prices: SeriesCursor(history.prices))
             // A wrong share count would distort the whole portfolio many times over, so leave it out.
             let splits = history.splits.sorted { $0.date < $1.date }
@@ -165,6 +169,8 @@ enum TimeWeightedReturn {
         var previousValue = 0.0
         var level = 1.0
         result.index = [PricePoint(date: previous, value: level)]
+        result.values = [PricePoint(date: previous, value: 0)]
+        result.includedIDs = Set(positions.map(\.id))
         for day in days {
             let stale = positions.filter { position in
                 (position.held > 0.000_000_01
@@ -203,6 +209,7 @@ enum TimeWeightedReturn {
             if previousValue > 0 { level *= (carried + dividends) / previousValue }
             if carried + bought > 0 { level *= (value + sold) / (carried + bought) }
             result.index.append(PricePoint(date: day, value: level))
+            result.values.append(PricePoint(date: day, value: value))
             previous = day
             previousValue = value
         }
@@ -326,6 +333,12 @@ struct PerformanceComparison {
         return own.returnPercent - line.returnPercent
     }
 
+    /// The last of the sorted days in every month.
+    static func monthEnds(_ days: [String]) -> [String] {
+        days.indices.filter { $0 == days.count - 1 || days[$0].prefix(7) != days[$0 + 1].prefix(7) }
+            .map { days[$0] }
+    }
+
     static func build(portfolio: [PricePoint], sources: [BenchmarkSource: [PricePoint]], wig: [PricePoint],
                       range: PerformanceRange, today: String) -> PerformanceComparison {
         var comparison = PerformanceComparison()
@@ -333,10 +346,7 @@ struct PerformanceComparison {
         let base = max(range.start(today: today) ?? first, first)
         guard base < end else { return comparison }
         // One point per month, so that all lines share their dates.
-        let inRange = portfolio.map(\.date).filter { $0 > base }
-        let dates = [base] + inRange.indices.filter {
-            $0 == inRange.count - 1 || inRange[$0].prefix(7) != inRange[$0 + 1].prefix(7)
-        }.map { inRange[$0] }
+        let dates = [base] + monthEnds(portfolio.map(\.date).filter { $0 > base })
 
         comparison.startDate = base
         if let asked = range.start(today: today), asked < first {

@@ -63,6 +63,7 @@ struct BudgetDocument: Codable {
     var didImportInvestmentIncome: Bool? = nil
     var priceWatches: [PriceWatch]? = nil
     var portfolioTargets: PortfolioTargetSet? = nil
+    var stockAllocationPolicy: StockAllocationPolicy? = nil
     var savingsAccounts: [SavingsAccount]? = nil
     var termDeposits: [TermDeposit]? = nil
     var bondPositions: [BondPosition]? = nil

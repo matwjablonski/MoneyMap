@@ -247,6 +247,7 @@ struct StockTradeEditor: View {
     @State private var fxInfo: String?
     @State private var autoFilledAmountPLN: String?
     @State private var platform: String
+    @State private var fee: String
     @State private var error: String?
     let symbol: String
     let account: StockAccount
@@ -271,6 +272,7 @@ struct StockTradeEditor: View {
         _platform = State(initialValue: trade.kind == .buy ? (trade.platform ?? "")
                           : (trade.quantityHundredMillionthShares == 0 ? "not-selected"
                              : StockPosition.platformKey(trade.platform)))
+        _fee = State(initialValue: trade.feeCents.map(stockMoneyInput) ?? "")
         self.symbol = symbol
         self.account = account
         self.platforms = Array(Set(platforms + ["Bossa", "Revolut", "XTB"])).sorted()
@@ -310,6 +312,7 @@ struct StockTradeEditor: View {
                 TextField(trade.kind == .buy ? "Wydana kwota (\(currency.rawValue))"
                           : "Otrzymana kwota (\(currency.rawValue))",
                           text: $amount)
+                TextField("Prowizja (\(currency.rawValue), opcjonalnie)", text: $fee)
                 if currency != .pln {
                     TextField(trade.kind == .buy ? "Rzeczywisty koszt w PLN"
                               : "Rzeczywisty wpływ w PLN", text: $amountPLN)
@@ -323,7 +326,7 @@ struct StockTradeEditor: View {
                 }
             }
             if let fxInfo { Text(fxInfo).font(.caption).foregroundStyle(.secondary) }
-            Text("Liczba akcji może mieć do 8 miejsc po przecinku. GBP oznacza funty, a GBp pensy (100 GBp = 1 GBP). Przy EUR, USD, GBP i GBp możesz pobrać orientacyjny kurs NBP albo wpisać rzeczywistą kwotę w PLN z platformy. Sprzedaż dotyczy jednej platformy.")
+            Text("Liczba akcji może mieć do 8 miejsc po przecinku. GBP oznacza funty, a GBp pensy (100 GBp = 1 GBP). Przy EUR, USD, GBP i GBp możesz pobrać orientacyjny kurs NBP albo wpisać rzeczywistą kwotę w PLN z platformy. Sprzedaż dotyczy jednej platformy. Prowizja jest częścią wpisanej kwoty; służy tylko do sumy kosztów.")
                 .font(.caption).foregroundStyle(.secondary)
             .onChange(of: date) { _, _ in invalidateFetchedFX() }
             .onChange(of: currency) { _, _ in invalidateFetchedFX() }
@@ -364,6 +367,13 @@ struct StockTradeEditor: View {
                         error = "Wybierz platformę, na której posiadasz akcje."
                         return
                     }
+                    let feeText = fee.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let feeCents = feeText.isEmpty ? nil : Money.parse(feeText)
+                    if !feeText.isEmpty && feeCents == nil {
+                        error = "Prowizja musi być kwotą, np. 5,00."
+                        return
+                    }
+                    trade.feeCents = feeCents
                     trade.date = LoanDates.format(date)
                     trade.quantityHundredMillionthShares = units
                     trade.amountCents = cents

@@ -9,6 +9,90 @@ protocol FXHistoryFetching {
     func fetchRates(code: String, from: String, to: String) async throws -> [PricePoint]
 }
 
+protocol CPIFetching {
+    func fetchCPI() async throws -> [PricePoint]
+}
+
+protocol ReferenceRateFetching {
+    /// The NBP reference rate as a yearly fraction, dated on the day it came into force.
+    func fetchReferenceRates() async throws -> [PricePoint]
+}
+
+/// Every decision on interest rates since 1998.
+struct NBPReferenceRateClient: ReferenceRateFetching {
+    private final class Archive: NSObject, XMLParserDelegate {
+        var points: [PricePoint] = []
+        private var date: String?
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String]) {
+            if elementName == "pozycje" { date = attributes["obowiazuje_od"] }
+            guard elementName == "pozycja", attributes["id"] == "ref", let date, SavingsDates.date(date) != nil,
+                  let percent = attributes["oprocentowanie"]
+                      .flatMap({ Double($0.replacingOccurrences(of: ",", with: ".")) }) else { return }
+            points.append(PricePoint(date: date, value: percent / 100))
+        }
+    }
+
+    var session: URLSession = .shared
+
+    static func decode(_ data: Data) throws -> [PricePoint] {
+        let archive = Archive()
+        let parser = XMLParser(data: data)
+        parser.delegate = archive
+        guard parser.parse(), !archive.points.isEmpty else { throw StockMarketPriceError.unavailable }
+        return archive.points.sorted { $0.date < $1.date }
+    }
+
+    func fetchReferenceRates() async throws -> [PricePoint] {
+        var request = URLRequest(url: URL(string: "https://static.nbp.pl/dane/stopy/stopy_procentowe_archiwum.xml")!)
+        request.timeoutInterval = 30
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw StockMarketPriceError.invalidQuote }
+        guard http.statusCode == 200 else { throw StockMarketPriceError.httpStatus(http.statusCode) }
+        return try Self.decode(data)
+    }
+}
+
+/// Polish HICP from Eurostat; close to, but not the same as, the CPI published by GUS.
+struct EurostatCPIClient: CPIFetching {
+    private struct Response: Decodable {
+        struct Dimension: Decodable {
+            struct Time: Decodable {
+                struct Category: Decodable { let index: [String: Int] }
+                let category: Category
+            }
+            let time: Time
+        }
+        let value: [String: Double]
+        let dimension: Dimension
+    }
+
+    var session: URLSession = .shared
+
+    static func decode(_ data: Data) throws -> [PricePoint] {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
+            throw StockMarketPriceError.unavailable
+        }
+        let points = response.dimension.time.category.index.compactMap { month, position in
+            response.value[String(position)].map { PricePoint(date: month, value: $0) }
+        }.filter { $0.value > 0 }.sorted { $0.date < $1.date }
+        guard !points.isEmpty else { throw StockMarketPriceError.unavailable }
+        return points
+    }
+
+    func fetchCPI() async throws -> [PricePoint] {
+        let url = URL(string: "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?geo=PL&coicop18=TOTAL&unit=I25&sinceTimePeriod=2000-01")!
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw StockMarketPriceError.invalidQuote }
+        guard http.statusCode == 200 else { throw StockMarketPriceError.httpStatus(http.statusCode) }
+        return try Self.decode(data)
+    }
+}
+
 struct YahooHistoryClient: MarketHistoryFetching {
     private struct Response: Decodable {
         struct Chart: Decodable {
@@ -166,6 +250,9 @@ struct NBPHistoryClient: FXHistoryFetching {
 struct MarketHistoryCache: Codable, Equatable {
     var histories: [String: MarketHistory] = [:]
     var rates: [String: [PricePoint]] = [:]
+    /// Monthly consumer price index, dated "yyyy-MM".
+    var cpi: [PricePoint]? = nil
+    var referenceRates: [PricePoint]? = nil
     var fetchedOn: String? = nil
     /// What the last download could not get, kept so that old data is never shown as current.
     var failures: [String]? = nil
@@ -187,6 +274,8 @@ final class PerformanceModel: ObservableObject {
     private let cacheURL: URL
     private let history: any MarketHistoryFetching
     private let rates: any FXHistoryFetching
+    private let prices: any CPIFetching
+    private let references: any ReferenceRateFetching
 
     nonisolated static var defaultCacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -196,10 +285,14 @@ final class PerformanceModel: ObservableObject {
 
     init(cacheURL: URL = PerformanceModel.defaultCacheURL,
          history: any MarketHistoryFetching = YahooHistoryClient(),
-         rates: any FXHistoryFetching = NBPHistoryClient()) {
+         rates: any FXHistoryFetching = NBPHistoryClient(),
+         prices: any CPIFetching = EurostatCPIClient(),
+         references: any ReferenceRateFetching = NBPReferenceRateClient()) {
         self.cacheURL = cacheURL
         self.history = history
         self.rates = rates
+        self.prices = prices
+        self.references = references
         cache = (try? Data(contentsOf: cacheURL))
             .flatMap { try? JSONDecoder().decode(MarketHistoryCache.self, from: $0) } ?? MarketHistoryCache()
     }
@@ -233,6 +326,12 @@ final class PerformanceModel: ObservableObject {
             do { updated.rates[code] = try await rates.fetchRates(code: code, from: from, to: today) }
             catch { errors.append("\(code): \(error.localizedDescription)") }
         }
+        progress = "Pobieram inflację z Eurostatu"
+        do { updated.cpi = try await prices.fetchCPI() }
+        catch { errors.append("Inflacja: \(error.localizedDescription)") }
+        progress = "Pobieram stopę referencyjną NBP"
+        do { updated.referenceRates = try await references.fetchReferenceRates() }
+        catch { errors.append("Stopa NBP: \(error.localizedDescription)") }
         if downloaded { updated.fetchedOn = today }
         updated.failures = errors.isEmpty ? nil : errors
         cache = updated
@@ -248,16 +347,7 @@ final class PerformanceModel: ObservableObject {
 
     /// The portfolio of one account, or of all accounts with nil.
     func portfolio(document: BudgetDocument, account: StockAccount?) -> PortfolioPerformance {
-        let positions = document.allStockPositions.filter { account == nil || $0.account == account }
-        let instruments = Dictionary(document.allStockInstruments.map { ($0.id, $0) },
-                                     uniquingKeysWith: { first, _ in first })
-        let holdings = Dictionary(grouping: positions.filter { !$0.trades.isEmpty },
-                                  by: { $0.instrumentID ?? $0.symbol }).map { id, positions in
-            let instrument = instruments[id]
-            return PerformanceHolding(id: id, symbol: instrument?.symbol ?? positions[0].symbol,
-                                      trades: positions.flatMap(\.trades),
-                                      history: instrument.flatMap { cache.histories[$0.historySymbol] })
-        }
+        let holdings = document.performanceHoldings(account: account, histories: cache.histories)
         return TimeWeightedReturn.portfolio(holdings, fx: cache.rates)
     }
 

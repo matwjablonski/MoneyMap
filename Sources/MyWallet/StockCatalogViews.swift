@@ -12,6 +12,7 @@ struct StockCatalogView: View {
     var body: some View {
         let instruments = store.document.allStockInstruments.sorted { $0.symbol < $1.symbol }
         let visible = instruments.filter(filter.matches)
+        let marks = store.document.stockAllocationMarks()
 
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -33,7 +34,7 @@ struct StockCatalogView: View {
                     Text("Żadna spółka nie pasuje do filtrów.").foregroundStyle(.secondary)
                 }
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(visible) { row($0) }
+                    ForEach(visible) { row($0, mark: marks[$0.id]) }
                 }
             }
         }
@@ -61,7 +62,7 @@ struct StockCatalogView: View {
         }
     }
 
-    private func row(_ instrument: StockInstrument) -> some View {
+    private func row(_ instrument: StockInstrument, mark: AllocationMark?) -> some View {
         let expanded = expandedID == instrument.id
         let price = instrument.pricePerShareTenThousandthPLN > 0
             ? StockDecimal.format(instrument.pricePerShareTenThousandthPLN) + " zł" : "Brak kursu"
@@ -77,6 +78,8 @@ struct StockCatalogView: View {
                         Text(instrument.name)
                         Text(stockClassification(instrument))
                             .font(.caption).foregroundStyle(.secondary)
+                        // Under the name, so that a narrow window does not squeeze the other columns.
+                        if let mark { AllocationBadge(mark: mark) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if let dividend {
                         HStack(spacing: 4) {
@@ -92,7 +95,8 @@ struct StockCatalogView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(instrument.name), \(instrument.symbol), \(stockClassification(instrument)), \(price)")
+            .accessibilityLabel(["\(instrument.name), \(instrument.symbol), \(stockClassification(instrument)), \(price)",
+                                 mark.map(AllocationBadge.accessibilityText)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(expanded ? "Rozwinięte" : "Zwinięte")
             if expanded {
                 VStack(alignment: .leading, spacing: 12) {

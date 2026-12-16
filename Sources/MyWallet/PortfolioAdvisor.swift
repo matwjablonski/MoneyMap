@@ -64,6 +64,7 @@ struct PortfolioSuggestion: Identifiable, Equatable {
     let accountNotes: [String]
     let score: Int
     var dividendNote: String? = nil
+    var allocation: AllocationMark? = nil
 }
 
 struct PortfolioAdvice {
@@ -144,6 +145,7 @@ enum PortfolioAdvisor {
 
         // Candidates: every held asset that can be priced.
         let watches = document.allPriceWatches
+        let marks = document.stockAllocationMarks()
         // Only assets on the watchlist are candidates; the rest of the portfolio only feeds the totals.
         advice.watchedCount = watches.filter { watch in
             document.watchableAssets.contains { $0.kind == watch.kind && $0.assetID == watch.assetID }
@@ -174,7 +176,7 @@ enum PortfolioAdvisor {
                                                             thresholdTicks: threshold) }
             let under = relevant.filter { ($0.deviationBasisPoints ?? 0) >= toleranceBasisPoints }
             let over = relevant.filter { ($0.deviationBasisPoints ?? 0) <= -toleranceBasisPoints }
-            let verdict: AdviceVerdict
+            var verdict: AdviceVerdict
             if signal?.isLow == true {
                 if !over.isEmpty { verdict = .hold }
                 else if !under.isEmpty { verdict = .buy }
@@ -182,6 +184,10 @@ enum PortfolioAdvisor {
             } else if !under.isEmpty && over.isEmpty {
                 verdict = .underweight
             } else { continue }
+            // Targets and price may invite to buy a company the policy already holds enough of.
+            let allocation = asset.kind == .stock ? marks[asset.assetID] : nil
+            let limited = allocation.map { $0.level >= .limit } ?? false
+            if limited { verdict = .hold }
 
             var reasons: [String] = []
             if let signal, signal.isLow {
@@ -199,6 +205,10 @@ enum PortfolioAdvisor {
                 } else if deviation <= -toleranceBasisPoints {
                     reasons.append("\(row.label): \(PortfolioPercent.format(row.actualBasisPoints)) przy celu \(PortfolioPercent.format(target)) (powyżej celu)")
                 }
+            }
+
+            if limited, let allocation {
+                reasons.append("Udział w akcjach \(allocation.shareText): \(allocation.level.title) (polityka alokacji)")
             }
 
             var accountNotes: [String] = []
@@ -229,7 +239,7 @@ enum PortfolioAdvisor {
             }
             advice.suggestions.append(PortfolioSuggestion(id: "\(asset.id)", name: asset.name, kind: asset.kind,
                 verdict: verdict, reasons: reasons, accountNotes: accountNotes, score: score,
-                dividendNote: dividendNote))
+                dividendNote: dividendNote, allocation: allocation))
         }
         advice.suggestions.sort {
             $0.verdict != $1.verdict ? $0.verdict < $1.verdict
