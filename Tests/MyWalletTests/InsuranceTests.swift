@@ -89,7 +89,8 @@ import Testing
     let policy = InsurancePolicy(id: "p1", insuredPerson: "A", insurer: "Ubez", policyNumber: "N1",
                                  kind: "Życie", deathBenefitCents: 0, beneficiaries: [], type: .life,
                                  monthlyPremiumCents: 12_000, premiumStartMonth: "2026-02")
-    #expect(document.upsertInsurancePolicy(policy))
+    let added = document.upsertInsurancePolicy(policy)
+    #expect(added)
     #expect(document.total(in: "2026-01") == 0)
     #expect(document.total(in: "2026-02") == 12_000)
     #expect(document.total(for: "Ubezpieczenia", in: "2026-03") == 12_000)
@@ -97,10 +98,12 @@ import Testing
     #expect(document.unpaid(in: "2026-02") == 12_000)
 
     let id = InsurancePolicy.premiumExpenseID(policyID: "p1", month: "2026-02")
-    #expect(document.markPaid(entryID: id, in: "2026-02"))
+    let paid = document.markPaid(entryID: id, in: "2026-02")
+    #expect(paid)
     #expect(document.unpaid(in: "2026-02") == 0)
     #expect(document.unpaid(in: "2026-03") == 12_000)
-    #expect(!document.markPaid(entryID: id, in: "2026-02"))
+    let paidAgain = document.markPaid(entryID: id, in: "2026-02")
+    #expect(!paidAgain)
 }
 
 @Test func investmentPolicyPremiumFollowsYearTableAndTerm() {
@@ -117,7 +120,8 @@ import Testing
     let policy = InsurancePolicy(id: "p2", insuredPerson: "A", insurer: "Ubez", policyNumber: "N2",
                                  kind: "Inwestycyjna", deathBenefitCents: 0, beneficiaries: [],
                                  type: .investment, investment: investment)
-    #expect(document.upsertInsurancePolicy(policy))
+    let added = document.upsertInsurancePolicy(policy)
+    #expect(added)
     #expect(document.total(in: "2026-01") == 50_000)
     #expect(document.total(in: "2026-12") == 50_000)
     #expect(document.total(in: "2027-01") == 60_000)
@@ -137,14 +141,18 @@ import Testing
 
 @Test func paidPremiumCanBeUndoneAndOldPolicyJSONStillDecodes() throws {
     var document = BudgetDocument(months: ["2026-01"], entries: [], income: [:], reserve: [:], sourceTotals: [:])
-    #expect(document.upsertInsurancePolicy(InsurancePolicy(
+    let added = document.upsertInsurancePolicy(InsurancePolicy(
         id: "p1", insuredPerson: "A", insurer: "U", policyNumber: "N", kind: "Życie", deathBenefitCents: 0,
-        beneficiaries: [], type: .life, monthlyPremiumCents: 5_000)))
+        beneficiaries: [], type: .life, monthlyPremiumCents: 5_000))
+    #expect(added)
     let id = InsurancePolicy.premiumExpenseID(policyID: "p1", month: "2026-01")
-    #expect(document.markPaid(entryID: id, in: "2026-01"))
-    #expect(document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01"))
+    let paid = document.markPaid(entryID: id, in: "2026-01")
+    #expect(paid)
+    let unmarked = document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01")
+    #expect(unmarked)
     #expect(document.unpaid(in: "2026-01") == 5_000)
-    #expect(!document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01"))
+    let unmarkedAgain = document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01")
+    #expect(!unmarkedAgain)
 
     let legacy = #"{"id":"x","insuredPerson":"A","insurer":"U","policyNumber":"1","kind":"Życie","deathBenefitCents":0,"beneficiaries":[]}"#
     let decoded = try JSONDecoder().decode(InsurancePolicy.self, from: Data(legacy.utf8))
