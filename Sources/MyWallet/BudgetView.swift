@@ -96,9 +96,11 @@ struct BudgetView: View {
 
     private var document: BudgetDocument { store.document }
     private var selectedMonth: String { document.months.contains(month) ? month : (document.months.last ?? month) }
+    /// A category missing from the active document (e.g. after a context switch) filters nothing.
+    private var selectedCategory: String { document.categories.contains(category) ? category : "Wszystkie" }
     private var filteredEntries: [BudgetEntry] {
         document.visibleEntries(in: selectedMonth).filter { entry in
-            (category == "Wszystkie" || entry.category == category) &&
+            (selectedCategory == "Wszystkie" || entry.category == selectedCategory) &&
             statusFilter.matches(entry, in: selectedMonth) &&
             (search.isEmpty || entry.name.localizedCaseInsensitiveContains(search) || entry.category.localizedCaseInsensitiveContains(search))
         }
@@ -121,6 +123,12 @@ struct BudgetView: View {
                     List(Section.allCases, selection: $section) { item in
                         Label(item.rawValue, systemImage: item.symbol)
                             .tag(item)
+                    }
+                    .safeAreaInset(edge: .top) {
+                        ContextSwitcher()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .navigationTitle("Money Map")
                     .frame(minWidth: 180)
@@ -381,8 +389,8 @@ struct BudgetView: View {
     private var expenses: some View {
         VStack(alignment: .leading, spacing: 16) {
             BudgetMonthSummaryCard(summary: BudgetMonthSummary(document: document, month: selectedMonth),
-                                   selectedCategory: category) { selected in
-                category = category == selected ? "Wszystkie" : selected
+                                   selectedCategory: selectedCategory) { selected in
+                category = selectedCategory == selected ? "Wszystkie" : selected
             }
             filters
             Text("\(filteredEntries.count) pozycji · \(Money.format(filteredEntries.reduce(0) { $0 + ($1.amount(in: selectedMonth) ?? 0) }))")
@@ -533,7 +541,7 @@ struct BudgetView: View {
     }
 
     private var categoryPicker: some View {
-        Picker("Kategoria", selection: $category) {
+        Picker("Kategoria", selection: Binding(get: { selectedCategory }, set: { category = $0 })) {
             Text("Wszystkie").tag("Wszystkie")
             ForEach(document.categories, id: \.self) { Text($0).tag($0) }
         }

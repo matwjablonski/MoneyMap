@@ -12,6 +12,7 @@ struct FamilySettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             BudgetStorageSettingsView()
+            ManageContextsView()
             StockAllocationPolicyPanel()
             HStack {
                 VStack(alignment: .leading, spacing: 4) {

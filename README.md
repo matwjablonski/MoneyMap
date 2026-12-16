@@ -19,6 +19,10 @@ The repository contains only an empty public `seed.json` and brand graphics. Fin
 
 In **Ustawienia → Miejsce przechowywania danych**, choose a folder in iCloud Drive. Money Map stores `budget.json` there and remembers the folder on this Mac. If the folder has no budget file, the app copies the current budget into it; it never deletes the local original. If the folder already has a budget, the app opens that file and leaves the local one unchanged. On another Mac, choose the same folder to open its budget. If the selected folder is unavailable on launch, the app blocks editing until it can read that file or you select another folder. Switching back to local data is available in settings.
 
+## Finance contexts
+
+The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which now uses file format 2 and cannot be opened by older versions of the app. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.
+
 ## Repository contents
 
 - `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
