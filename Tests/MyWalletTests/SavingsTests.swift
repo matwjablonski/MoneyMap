@@ -76,14 +76,14 @@ private func deposit(_ capitalization: DepositCapitalization = .yearly, rate: In
     ok(!document.upsertSavingsAccount(duplicate))
     #expect(account.projectedYearlyInterestCents == 22_500)
     ok(document.upsertTermDeposit(deposit()))
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let decoded = try decodedPersonal(JSONEncoder().encode(document))
     #expect(decoded.allSavingsAccounts == document.allSavingsAccounts)
     #expect(decoded.allTermDeposits == document.allTermDeposits)
     ok(document.removeTermDeposit(id: "d"))
     ok(document.removeSavingsAccount(id: "a"))
     #expect(document.allSavingsAccounts.isEmpty && document.allTermDeposits.isEmpty)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allTermDeposits.isEmpty)
+    #expect(try decodedPersonal(legacy).allTermDeposits.isEmpty)
 }
 
 private func fullDocument() -> BudgetDocument {

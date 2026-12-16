@@ -73,7 +73,7 @@ import Testing
         StockAllocationTarget(id: "PL", basisPoints: 9_999)
     ], account: .ike, dimension: .country)
     #expect(ikeSectors && brokerageSectors && ikeCountries && !invalid)
-    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let restored = try decodedPersonal(JSONEncoder().encode(document))
     #expect(restored.stockTargets(account: .ike, dimension: .sector).count == 2)
     #expect(restored.stockTargets(account: .brokerage, dimension: .sector).count == 1)
     #expect(restored.stockTargets(account: .ikze, dimension: .sector).isEmpty)
@@ -84,7 +84,7 @@ import Testing
     var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
     let cleared = document.setStockTargets([], account: .ike, dimension: .sector)
     #expect(cleared)
-    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let restored = try decodedPersonal(JSONEncoder().encode(document))
     #expect(restored.stockTargets(account: .ike, dimension: .sector).isEmpty)
 }
 

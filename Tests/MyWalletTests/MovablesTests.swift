@@ -57,7 +57,7 @@ private func emptyDocument() -> BudgetDocument {
     var document = emptyDocument()
     let added = document.upsertMovableAsset(car)
     #expect(added)
-    let saved = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let saved = try decodedPersonal(JSONEncoder().encode(document))
     #expect(saved.allMovableAssets[0].vin == "WVWZZZ1JZXW000001")
     #expect(saved.allMovableAssets[0].registrationNumber == "WA 12345")
     #expect(saved.allMovableAssets[0].mileageKm == 85_000)
@@ -88,7 +88,7 @@ private func emptyDocument() -> BudgetDocument {
     #expect(otherWithMileage) // mileage is dropped for non-cars during normalization
     #expect(document.allMovableAssets.first(where: { $0.id == "o" })?.mileageKm == nil)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{},"movableAssets":[{"id":"a","name":"Stare","category":"car","purchaseDate":"2020-01-01","purchaseValueCents":100,"valuations":[]}]}"#.utf8)
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: legacy)
+    let decoded = try decodedPersonal(legacy)
     #expect(decoded.allMovableAssets[0].vin == nil && decoded.allMovableAssets[0].mileageKm == nil)
 }
 
@@ -110,7 +110,7 @@ private func emptyDocument() -> BudgetDocument {
     let unknownAsset = document.upsertMovableValuation(
         MovableValuation(id: "v6", date: "2025-07-01", amountCents: 1), assetID: "missing")
     #expect(!duplicateDay && !yearOnly && !unknownAsset)
-    let saved = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let saved = try decodedPersonal(JSONEncoder().encode(document))
     let car = saved.allMovableAssets[0]
     #expect(car.valuations.count == 3)
     #expect(car.latestValuation(on: movableDate("2023-01-01")) == nil)
@@ -153,5 +153,5 @@ private func emptyDocument() -> BudgetDocument {
     #expect(PortfolioAssetClass(overviewAssetID: "movables") == nil)
 
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allMovableAssets.isEmpty)
+    #expect(try decodedPersonal(legacy).allMovableAssets.isEmpty)
 }

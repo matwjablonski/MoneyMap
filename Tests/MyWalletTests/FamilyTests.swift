@@ -47,7 +47,7 @@ import Testing
 
 @Test func legacyBudgetDecodesWithoutFamilyFields() throws {
     let json = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    let document = try JSONDecoder().decode(BudgetDocument.self, from: json)
+    let document = try decodedPersonal(json)
     #expect(document.allFamilyMembers.isEmpty)
     #expect(FamilyBalanceSnapshot(document: document).members.isEmpty)
 }
@@ -61,7 +61,7 @@ import Testing
     let added = document.upsertFamilyMember(FamilyMember(id: "a", name: "Anna"))
     let assigned = document.setOwnership([OwnershipShare(memberID: "a", basisPoints: 10_000)], for: "loan:loan")
     #expect(added && assigned)
-    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let restored = try decodedPersonal(JSONEncoder().encode(document))
     #expect(restored.allFamilyMembers == [FamilyMember(id: "a", name: "Anna")])
     #expect(restored.ownership(for: "loan:loan") == [OwnershipShare(memberID: "a", basisPoints: 10_000)])
     #expect(FamilyBalanceSnapshot(document: restored).members[0].liabilitiesCents == 1_000)

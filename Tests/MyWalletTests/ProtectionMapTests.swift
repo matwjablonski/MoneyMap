@@ -293,7 +293,7 @@ func renewalPaymentsNeverOverlapThePreviousTerm(frequency: PremiumFrequency, fir
 
 @Test func budgetWrittenBeforeThisFeatureStillDecodes() throws {
     let json = #"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{},"insurancePolicies":[{"id":"x","insuredPerson":"A","insurer":"U","policyNumber":"1","kind":"Życie","deathBenefitCents":0,"beneficiaries":[]}]}"#
-    let document = try JSONDecoder().decode(BudgetDocument.self, from: Data(json.utf8))
+    let document = try decodedPersonal(Data(json.utf8))
     #expect(document.acceptedRisks == nil)
     #expect(row(.lifeHealth, document).status == .active)
 }

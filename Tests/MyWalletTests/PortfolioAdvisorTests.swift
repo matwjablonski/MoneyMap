@@ -139,10 +139,10 @@ private func portfolio(techTarget: Int = 2_000, applePrice: Int = 1_000_000) -> 
 
 @Test func portfolioTargetsRoundTripAndOlderDocumentsStillLoad() throws {
     let document = portfolio()
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let decoded = try decodedPersonal(JSONEncoder().encode(document))
     #expect(decoded.portfolioTargets == document.portfolioTargets)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).portfolioTargets == nil)
+    #expect(try decodedPersonal(legacy).portfolioTargets == nil)
 }
 
 @Test func duplicateTargetIdsLoadedFromJsonDoNotCrashTheAdvisor() throws {
@@ -152,7 +152,7 @@ private func portfolio(techTarget: Int = 2_000, applePrice: Int = 1_000_000) -> 
        "sectors":[{"id":"technology","basisPoints":10000},{"id":"technology","basisPoints":1}],
        "countries":[{"id":"US","basisPoints":10000},{"id":"US","basisPoints":1}]}}
     """#.utf8)
-    let document = try JSONDecoder().decode(BudgetDocument.self, from: json)
+    let document = try decodedPersonal(json)
     let advice = PortfolioAdvisor.advice(for: document)
     #expect(advice.hasTargets)
 }

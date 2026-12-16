@@ -52,10 +52,10 @@ private func bond(kind: BondKind = .treasury, valueDate: String = "2026-12-12") 
 @Test func bondsRoundTripThroughJsonAndOlderDocumentsStillLoad() throws {
     var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
     ok(document.upsertBondPosition(bond()))
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let decoded = try decodedPersonal(JSONEncoder().encode(document))
     #expect(decoded.allBondPositions == document.allBondPositions)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allBondPositions.isEmpty)
+    #expect(try decodedPersonal(legacy).allBondPositions.isEmpty)
 }
 
 @Test func dirtyPricePerUnitDrivesTheValueAndIsConvertedToPln() {

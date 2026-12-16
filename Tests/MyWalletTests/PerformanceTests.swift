@@ -269,7 +269,7 @@ private let sources: [BenchmarkSource: [PricePoint]] = [
     var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
     document.mergeWIGHistory(points([("2026-01-02", 1), ("2026-01-05", 2)]))
     document.mergeWIGHistory(points([("2026-01-05", 3), ("2026-01-06", 4)]))
-    let restored = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let restored = try decodedPersonal(JSONEncoder().encode(document))
     #expect(restored.wigHistory == points([("2026-01-02", 1), ("2026-01-05", 3), ("2026-01-06", 4)]))
 }
 

@@ -118,10 +118,10 @@ private func sampleLiability() -> HouseholdLiability {
     let inserted = document.upsertHouseholdLiability(sampleLiability())
     #expect(inserted)
     let encoded = try JSONEncoder().encode(document)
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: encoded)
+    let decoded = try decodedPersonal(encoded)
     #expect(decoded.allHouseholdLiabilities == [sampleLiability()])
     let legacy = Data(#"{"months":["2026-11"],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allHouseholdLiabilities.isEmpty)
+    #expect(try decodedPersonal(legacy).allHouseholdLiabilities.isEmpty)
 }
 
 @Test func liabilityCategoriesAggregateDebtAndPaymentsWithoutChangingBudgetTotals() throws {
@@ -158,7 +158,7 @@ private func sampleLiability() -> HouseholdLiability {
     #expect(document.visibleEntries(in: "2026-11").allSatisfy { $0.category == "Zobowiązania" })
     #expect(OverviewFinanceSnapshot(document: document).liabilityTotalCents == 320_000)
 
-    let reloaded = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let reloaded = try decodedPersonal(JSONEncoder().encode(document))
     #expect(reloaded.liabilityCategoryProgress.first?.name == "Rodzina")
     #expect(reloaded.allHouseholdLiabilities.first?.categoryName == "Rodzina")
     #expect(reloaded.allHouseholdLiabilities.last?.categoryName == nil)

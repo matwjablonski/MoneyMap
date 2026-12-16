@@ -48,7 +48,7 @@ private func add(_ id: String, shares: Int, account: StockAccount = .ike, price:
 @Test func thePolicyIsSavedWithTheBudget() throws {
     var document = emptyDocument()
     ok(document.setStockAllocationPolicy(StockAllocationPolicy(boundaryTenths: [5, 20, 40, 60, 90])))
-    let reopened = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let reopened = try decodedPersonal(JSONEncoder().encode(document))
     #expect(reopened.stockAllocationPolicy?.boundaryTenths == [5, 20, 40, 60, 90])
 }
 

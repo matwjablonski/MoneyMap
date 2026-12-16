@@ -18,7 +18,7 @@ private func propertyDate(_ text: String) -> Date {
     let future = document.upsertPropertyValuation(PropertyValuation(id: "v3", period: "2027", amountCents: 90_000_000),
                                                   propertyID: "home")
     #expect(added && first && second && future)
-    let saved = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let saved = try decodedPersonal(JSONEncoder().encode(document))
     #expect(saved.allRealEstateProperties[0].valuations.count == 3)
     #expect(saved.allRealEstateProperties[0].purchasePricePerSquareMeterCents == 433_333)
     #expect(saved.allRealEstateProperties[0].latestValuation(on: propertyDate("2025-12-01"))?.amountCents == 75_000_000)

@@ -29,9 +29,18 @@ struct FinanceContext: Identifiable, Codable {
     var document: BudgetDocument
 }
 
-enum MoneyMapFileError: Error, Equatable {
+enum MoneyMapFileError: LocalizedError, Equatable {
     case unsupportedFormat(Int)
     case invalidContexts
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedFormat(let version):
+            "Plik budżetu ma nowszy format (\(version)) niż obsługuje ta wersja aplikacji. Zaktualizuj aplikację; plik nie został zmieniony."
+        case .invalidContexts:
+            "Plik budżetu ma niepoprawną listę kontekstów."
+        }
+    }
 }
 
 struct MoneyMapFile: Codable {

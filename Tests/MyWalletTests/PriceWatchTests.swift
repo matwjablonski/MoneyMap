@@ -120,9 +120,9 @@ private func emptyDocument() -> BudgetDocument {
     #expect(document.allPriceWatches[0].thresholdAlertActive == false)
 
     let encoded = try JSONEncoder().encode(document)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: encoded).allPriceWatches == document.allPriceWatches)
+    #expect(try decodedPersonal(encoded).allPriceWatches == document.allPriceWatches)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allPriceWatches.isEmpty)
+    #expect(try decodedPersonal(legacy).allPriceWatches.isEmpty)
 }
 
 @Test func typedPricesParseToTicks() {

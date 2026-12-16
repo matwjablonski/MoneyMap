@@ -72,7 +72,7 @@ private let asOf = SavingsDates.date("2026-12-12")!
     var other = instrument([]); other.id = "n"; other.symbol = "NON"
     ok(document.upsertStockInstrument(payer))
     ok(document.upsertStockInstrument(other))
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: JSONEncoder().encode(document))
+    let decoded = try decodedPersonal(JSONEncoder().encode(document))
     #expect(decoded.allStockInstruments.first { $0.id == "p" }?.dividends == payer.dividends)
     // No positions held yet, so nothing is forecast.
     #expect(document.forecastAnnualDividendsCents(asOf: asOf) == 0)

@@ -30,7 +30,7 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     await store.waitForRemoteSaves()
     #expect(!store.hasPendingSave)
     #expect(try Data(contentsOf: local) == localBeforeSwitch)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: Data(contentsOf: remote)).reserve["2026-12"] == 200)
+    #expect(try decodedPersonal(Data(contentsOf: remote)).reserve["2026-12"] == 200)
     #expect(try Data(contentsOf: local.deletingLastPathComponent()
         .appendingPathComponent("budget-icloud-previous.json")) == remoteBeforeSave)
 }
@@ -53,7 +53,7 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     try await store.useBudgetFolder(cloud, rememberSelection: false)
     #expect(store.document.reserve["2026-12"] == 300)
     #expect(try Data(contentsOf: local) == localBeforeSwitch)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: Data(contentsOf: remote)).reserve["2026-12"] == 300)
+    #expect(try decodedPersonal(Data(contentsOf: remote)).reserve["2026-12"] == 300)
 }
 
 @Test @MainActor func changedSelectedBudgetCannotBeOverwritten() async throws {
@@ -104,7 +104,7 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     store.save()
     await store.waitForRemoteSaves()
     #expect(!store.hasPendingSave)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: Data(contentsOf: remote)).reserve["2026-12"] == 200)
+    #expect(try decodedPersonal(Data(contentsOf: remote)).reserve["2026-12"] == 200)
     #expect(try Data(contentsOf: local) != Data(contentsOf: remote))
 }
 
@@ -131,7 +131,7 @@ private func storageSample(reserve: Int) -> BudgetDocument {
     #expect(store.hasPendingSave)
     store.retryPendingSave()
     #expect(!store.hasPendingSave)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: Data(contentsOf: local)).reserve["2026-12"] == 200)
+    #expect(try decodedPersonal(Data(contentsOf: local)).reserve["2026-12"] == 200)
     try await store.useBudgetFolder(cloud, rememberSelection: false)
     #expect(store.document.reserve["2026-12"] == 200)
 }

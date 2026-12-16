@@ -58,11 +58,11 @@ private func cashPosition(id: String = "cash-eur", location: String = "Sejf") ->
     #expect(inserted)
     #expect(position.valueCents(quote: nil) == 12_345)
     let encoded = try JSONEncoder().encode(document)
-    let decoded = try JSONDecoder().decode(BudgetDocument.self, from: encoded)
+    let decoded = try decodedPersonal(encoded)
     #expect(decoded.allCashPositions == [position])
     #expect(OverviewFinanceSnapshot(document: decoded).assetTotalCents == 12_345)
     let legacy = Data(#"{"months":[],"entries":[],"income":{},"reserve":{},"sourceTotals":{}}"#.utf8)
-    #expect(try JSONDecoder().decode(BudgetDocument.self, from: legacy).allCashPositions.isEmpty)
+    #expect(try decodedPersonal(legacy).allCashPositions.isEmpty)
 }
 
 @Test func cashWithoutCostHasUnknownResultAndEditsDeletePrecisely() {
