@@ -14,6 +14,7 @@ struct BudgetEntry: Identifiable, Codable, Equatable {
     var paid: [String: Bool]
     var removedMonths: Set<String>? = nil
     var plannedLiabilityID: String? = nil
+    var plannedInsurancePolicyID: String? = nil
 
     func amount(in month: String) -> Int? { amounts[month] }
     func isPaid(in month: String) -> Bool { paid[month] ?? false }
@@ -154,6 +155,7 @@ struct BudgetDocument: Codable {
     mutating func markPaid(entryID: String, in month: String) -> Bool {
         guard months.contains(month) else { return false }
         if markPlannedLiabilityPartPaid(entryID: entryID, in: month) { return true }
+        if markPlannedInsurancePremiumPaid(entryID: entryID, in: month) { return true }
         guard
               let index = entries.firstIndex(where: { $0.id == entryID }),
               entries[index].paymentStatus(in: month) == .unpaid else { return false }
@@ -174,6 +176,7 @@ struct BudgetDocument: Codable {
 
     func visibleEntries(in month: String) -> [BudgetEntry] {
         entries.filter { !$0.isRemoved(in: month) } + scheduledLiabilityEntries(in: month)
+            + scheduledInsuranceEntries(in: month)
     }
 
     func total(in month: String) -> Int {
@@ -200,6 +203,7 @@ struct BudgetDocument: Codable {
     var categories: [String] {
         var result = Set(entries.map(\.category))
         if allHouseholdLiabilities.contains(where: { !$0.installments.isEmpty }) { result.insert("Zobowiązania") }
+        if allInsurancePolicies.contains(where: \.hasPremium) { result.insert(InsurancePolicy.premiumCategory) }
         return Array(result).sorted()
     }
 }

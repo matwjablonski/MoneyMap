@@ -82,3 +82,79 @@ import Testing
     let later = try #require(InsuranceInvestment.date("2030-01-01"))
     #expect(investment.hasEnded(on: later) && investment.isPastYear(5, on: later))
 }
+
+@Test func lifePolicyPremiumAppearsInBudgetWithinItsPeriodAndCanBePaid() {
+    var document = BudgetDocument(months: ["2026-01", "2026-02", "2026-03"], entries: [], income: [:],
+                                  reserve: [:], sourceTotals: [:])
+    let policy = InsurancePolicy(id: "p1", insuredPerson: "A", insurer: "Ubez", policyNumber: "N1",
+                                 kind: "Życie", deathBenefitCents: 0, beneficiaries: [], type: .life,
+                                 monthlyPremiumCents: 12_000, premiumStartMonth: "2026-02")
+    #expect(document.upsertInsurancePolicy(policy))
+    #expect(document.total(in: "2026-01") == 0)
+    #expect(document.total(in: "2026-02") == 12_000)
+    #expect(document.total(for: "Ubezpieczenia", in: "2026-03") == 12_000)
+    #expect(document.categories.contains("Ubezpieczenia"))
+    #expect(document.unpaid(in: "2026-02") == 12_000)
+
+    let id = InsurancePolicy.premiumExpenseID(policyID: "p1", month: "2026-02")
+    #expect(document.markPaid(entryID: id, in: "2026-02"))
+    #expect(document.unpaid(in: "2026-02") == 0)
+    #expect(document.unpaid(in: "2026-03") == 12_000)
+    #expect(!document.markPaid(entryID: id, in: "2026-02"))
+}
+
+@Test func investmentPolicyPremiumFollowsYearTableAndTerm() {
+    var document = BudgetDocument(months: ["2026-01", "2026-12", "2027-01", "2031-01"], entries: [],
+                                  income: [:], reserve: [:], sourceTotals: [:])
+    let terms = [
+        InsuranceYearTerms(year: 1, baseSurrenderCents: 0, monthlyIncreaseCents: 0, bonusShareBasisPoints: 0,
+                           monthlyContributionCents: 50_000),
+        InsuranceYearTerms(year: 2, baseSurrenderCents: 0, monthlyIncreaseCents: 0, bonusShareBasisPoints: 0,
+                           monthlyContributionCents: 60_000)
+    ]
+    let investment = InsuranceInvestment(startDate: "2026-01-01", endDate: "2027-12-31",
+                                         guaranteeBasis: .manual, years: terms)
+    let policy = InsurancePolicy(id: "p2", insuredPerson: "A", insurer: "Ubez", policyNumber: "N2",
+                                 kind: "Inwestycyjna", deathBenefitCents: 0, beneficiaries: [],
+                                 type: .investment, investment: investment)
+    #expect(document.upsertInsurancePolicy(policy))
+    #expect(document.total(in: "2026-01") == 50_000)
+    #expect(document.total(in: "2026-12") == 50_000)
+    #expect(document.total(in: "2027-01") == 60_000)
+    #expect(document.total(in: "2031-01") == 0)
+}
+
+@Test func invalidPremiumPeriodRejectsPolicy() {
+    var policy = InsurancePolicy(id: "p3", insuredPerson: "A", insurer: "U", policyNumber: "N3",
+                                 kind: "Życie", deathBenefitCents: 0, beneficiaries: [], type: .life,
+                                 monthlyPremiumCents: 100, premiumStartMonth: "2026-05", premiumEndMonth: "2026-03")
+    #expect(!policy.isValid)
+    policy.premiumEndMonth = "2026-13"
+    #expect(!policy.isValid)
+    policy.premiumEndMonth = "2026-05"
+    #expect(policy.isValid)
+}
+
+@Test func paidPremiumCanBeUndoneAndOldPolicyJSONStillDecodes() throws {
+    var document = BudgetDocument(months: ["2026-01"], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    #expect(document.upsertInsurancePolicy(InsurancePolicy(
+        id: "p1", insuredPerson: "A", insurer: "U", policyNumber: "N", kind: "Życie", deathBenefitCents: 0,
+        beneficiaries: [], type: .life, monthlyPremiumCents: 5_000)))
+    let id = InsurancePolicy.premiumExpenseID(policyID: "p1", month: "2026-01")
+    #expect(document.markPaid(entryID: id, in: "2026-01"))
+    #expect(document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01"))
+    #expect(document.unpaid(in: "2026-01") == 5_000)
+    #expect(!document.unmarkPlannedInsurancePremiumPaid(entryID: id, in: "2026-01"))
+
+    let legacy = #"{"id":"x","insuredPerson":"A","insurer":"U","policyNumber":"1","kind":"Życie","deathBenefitCents":0,"beneficiaries":[]}"#
+    let decoded = try JSONDecoder().decode(InsurancePolicy.self, from: Data(legacy.utf8))
+    #expect(decoded.monthlyPremiumCents == nil && decoded.paidPremiumMonths == nil)
+}
+
+@Test func investmentPolicyIgnoresStaleLifePremium() {
+    let policy = InsurancePolicy(id: "p", insuredPerson: "A", insurer: "U", policyNumber: "N", kind: "Inw",
+                                 deathBenefitCents: 0, beneficiaries: [], type: .investment,
+                                 monthlyPremiumCents: 9_900)
+    #expect(policy.premiumCents(in: "2026-01") == nil)
+    #expect(!policy.hasPremium)
+}

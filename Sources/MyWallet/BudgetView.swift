@@ -428,13 +428,19 @@ struct BudgetView: View {
                                     selectedLiabilityID = liabilityID
                                     liabilityTab = .plan
                                     section = .liabilities
+                                } else if entry.plannedInsurancePolicyID != nil {
+                                    section = .insurance
                                 }
                                 else { editedEntry = entry }
-                            } label: { Image(systemName: entry.plannedLiabilityID == nil ? "pencil" : "calendar") }
+                            } label: {
+                                Image(systemName: entry.plannedInsurancePolicyID != nil ? "checkmark.shield"
+                                      : entry.plannedLiabilityID == nil ? "pencil" : "calendar")
+                            }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(entry.plannedLiabilityID == nil ? "Edytuj \(entry.name)" : "Otwórz plan spłaty \(entry.name)")
+                                .accessibilityLabel(entry.plannedInsurancePolicyID != nil ? "Otwórz polisę \(entry.name)"
+                                                    : entry.plannedLiabilityID == nil ? "Edytuj \(entry.name)" : "Otwórz plan spłaty \(entry.name)")
                                 .frame(width: 30)
-                            if entry.plannedLiabilityID == nil {
+                            if entry.plannedLiabilityID == nil && entry.plannedInsurancePolicyID == nil {
                                 Button(role: .destructive) { entryPendingDeletion = PendingEntryDeletion(entry: entry, month: selectedMonth) } label: {
                                     Image(systemName: "trash")
                                 }
@@ -572,7 +578,17 @@ struct BudgetView: View {
     @ViewBuilder private func status(for entry: BudgetEntry) -> some View {
         switch entry.paymentStatus(in: selectedMonth) {
         case .paid:
-                Text("Opłacone").font(.caption.bold()).foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Opłacone").font(.caption.bold()).foregroundStyle(.green)
+                    if entry.plannedInsurancePolicyID != nil {
+                        Button("Cofnij opłacenie") {
+                            store.unmarkInsurancePremiumPaid(entryID: entry.id, in: selectedMonth)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .accessibilityLabel("Cofnij opłacenie \(entry.name)")
+                    }
+                }
         case .unpaid:
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Do opłacenia").font(.caption.bold()).foregroundStyle(.orange)
