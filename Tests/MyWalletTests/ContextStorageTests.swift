@@ -137,3 +137,69 @@ private func temporaryRoot() -> URL {
     #expect(try Data(contentsOf: url) == newer)
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("budget-before-contexts.json").path))
 }
+
+@Test @MainActor func failedLocalMigrationBackupKeepsLegacyFileUntilRetrySucceeds() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let url = root.appendingPathComponent("budget.json")
+    let legacy = try JSONEncoder().encode(contextSample(reserve: 120))
+    try legacy.write(to: url)
+    let backups = root.appendingPathComponent("backups")
+    try Data("not a directory".utf8).write(to: backups)
+
+    let store = BudgetStore(fileURL: url, localBackupDirectory: backups)
+    #expect(store.hasPendingSave)
+    #expect(store.errorMessage != nil)
+    store.document.reserve["2026-12"] = 130
+    store.save()
+    #expect(try Data(contentsOf: url) == legacy)
+    #expect(store.hasPendingSave)
+    #expect(store.errorMessage != nil)
+    #expect(!store.isLoadBlocked)
+
+    try FileManager.default.removeItem(at: backups)
+    store.retryPendingSave()
+
+    #expect(!store.hasPendingSave)
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-contexts.json")) == legacy)
+    let saved = try MoneyMapFile.decode(from: Data(contentsOf: url))
+    #expect(saved.wasLegacy == false)
+    #expect(saved.file.personal.reserve["2026-12"] == 120)
+}
+
+@Test @MainActor func failedSelectedFolderMigrationBackupKeepsLegacyFileUntilRetrySucceeds() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = root.appendingPathComponent("local/budget.json")
+    let backups = root.appendingPathComponent("backups")
+    let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+    try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    try JSONEncoder().encode(MoneyMapFile(personal: contextSample(reserve: 100))).write(to: local)
+    let remote = cloud.appendingPathComponent("budget.json")
+    let legacy = try JSONEncoder().encode(contextSample(reserve: 300))
+    try legacy.write(to: remote)
+    try Data("not a directory".utf8).write(to: backups)
+
+    let store = BudgetStore(fileURL: local, localBackupDirectory: backups)
+    try await store.useBudgetFolder(cloud, rememberSelection: false)
+    await store.waitForRemoteSaves()
+    #expect(store.hasPendingSave)
+    #expect(store.errorMessage != nil)
+    store.document.reserve["2026-12"] = 310
+    store.save()
+    await store.waitForRemoteSaves()
+    #expect(try Data(contentsOf: remote) == legacy)
+    #expect(store.hasPendingSave)
+
+    try FileManager.default.removeItem(at: backups)
+    store.retryPendingSave()
+    await store.waitForRemoteSaves()
+
+    #expect(!store.hasPendingSave)
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-contexts.json")) == legacy)
+    let saved = try MoneyMapFile.decode(from: Data(contentsOf: remote))
+    #expect(saved.wasLegacy == false)
+    #expect(saved.file.personal.reserve["2026-12"] == 300)
+}

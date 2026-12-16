@@ -90,6 +90,8 @@ final class BudgetStore: ObservableObject {
     private var lastSavedFile: MoneyMapFile?
     private var lastSavedData: Data?
     private var pendingFile: MoneyMapFile?
+    /// Original bytes of a legacy file that must be backed up before the first format-2 write.
+    private var pendingContextsBackup: Data?
     private var remoteSaveTask: Task<Void, Never>?
     private var selectedLoadTask: Task<Void, Never>?
     private var remoteSaveCount = 0
@@ -227,14 +229,8 @@ final class BudgetStore: ObservableObject {
             errorMessage = "Nie udało się otworzyć budżetu: \(error.localizedDescription)"
         }
         if importedGold || addedSilver || migratedAllocations || migratedStockCatalog || migratedStockQuantity || repairedNationalGridPenceQuote || importedInvestmentIncome || migratedContexts {
-            if migratedContexts, let originalData {
-                do {
-                    try Self.backUpBeforeContexts(originalData, in: self.localBackupDirectory)
-                } catch {
-                    errorMessage = "Nie udało się zachować kopii budżetu przed zmianą formatu pliku: \(error.localizedDescription)"
-                    return
-                }
-            }
+            // The first format-2 write happens only after save() has backed up these bytes.
+            if migratedContexts { pendingContextsBackup = originalData }
             if selectedFolder != nil {
                 migrationPending = true
                 return
@@ -252,7 +248,11 @@ final class BudgetStore: ObservableObject {
                         try FileManager.default.copyItem(at: self.fileURL, to: backupURL)
                     }
                 }
+                let importMessage = errorMessage
                 save()
+                if hasPendingSave, let importMessage {
+                    errorMessage = [importMessage, errorMessage].compactMap { $0 }.joined(separator: " ")
+                }
             } catch {
                 errorMessage = "Nie udało się zachować kopii budżetu przed importem danych: \(error.localizedDescription)"
             }
@@ -348,6 +348,7 @@ final class BudgetStore: ObservableObject {
         file = reloaded.file
         lastSavedFile = reloaded.lastSavedFile
         lastSavedData = reloaded.lastSavedData
+        pendingContextsBackup = reloaded.pendingContextsBackup
         pendingFile = nil
         hasPendingSave = false
         pendingRecoveryPath = nil
@@ -400,6 +401,18 @@ final class BudgetStore: ObservableObject {
         guard pendingFile == nil else {
             if let lastSavedFile { file = lastSavedFile }
             return
+        }
+        if let legacyData = pendingContextsBackup {
+            do {
+                try Self.backUpBeforeContexts(legacyData, in: localBackupDirectory)
+                pendingContextsBackup = nil
+            } catch {
+                pendingFile = file
+                hasPendingSave = true
+                if let lastSavedFile { file = lastSavedFile }
+                errorMessage = "Nie udało się zachować kopii budżetu przed zmianą formatu pliku, więc zmian nie zapisano: \(error.localizedDescription)"
+                return
+            }
         }
         if scopedFolder != nil {
             document.pruneOwnershipAssignments()
@@ -534,6 +547,7 @@ final class BudgetStore: ObservableObject {
         file = reloaded.file
         lastSavedFile = reloaded.lastSavedFile
         lastSavedData = reloaded.lastSavedData
+        pendingContextsBackup = reloaded.pendingContextsBackup
         pendingFile = nil
         hasPendingSave = false
         pendingRecoveryPath = nil
@@ -571,6 +585,7 @@ final class BudgetStore: ObservableObject {
         file = reloaded.file
         lastSavedFile = reloaded.lastSavedFile
         lastSavedData = reloaded.lastSavedData
+        pendingContextsBackup = reloaded.pendingContextsBackup
         isLoadBlocked = false
         errorMessage = reloaded.errorMessage
     }
