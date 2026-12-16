@@ -41,8 +41,16 @@ final class BudgetStore: ObservableObject {
         try data.write(to: url, options: .withoutOverwriting)
     }
 
+    static let activeContextKey = "MoneyMap.activeContextID"
+
     @Published private(set) var file: MoneyMapFile {
-        didSet { documentRevision &+= 1 }
+        didSet {
+            documentRevision &+= 1
+            // A rollback or reload can drop the active context; never point at a missing one.
+            if file.context(id: activeContextID) == nil {
+                activeContextID = FinanceContext.personalID
+            }
+        }
     }
     @Published private(set) var activeContextID = FinanceContext.personalID
     var document: BudgetDocument {
@@ -76,6 +84,14 @@ final class BudgetStore: ObservableObject {
     var priceWatchWakeObserver: NSObjectProtocol?
     var priceWatchSleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
     var priceWatchClock: () -> Date = Date.init
+    /// The month (`yyyy-MM`) a new context starts with.
+    var monthProvider: () -> String = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM"
+        return formatter.string(from: Date())
+    }
+    let preferences: UserDefaults
 
     private var fileURL: URL
     private var scopedFolder: ScopedBudgetFolder?
@@ -121,7 +137,9 @@ final class BudgetStore: ObservableObject {
          privateDataDirectory: URL? = nil, scopedFolder: ScopedBudgetFolder? = nil,
          localBackupDirectory: URL? = nil, localBudgetURL: URL? = nil,
          defaultBudgetURL: URL? = nil, preloadedData: Data? = nil,
-         priceAlertNotifier: (any PriceAlertNotifying)? = nil) {
+         priceAlertNotifier: (any PriceAlertNotifying)? = nil,
+         preferences: UserDefaults = .standard) {
+        self.preferences = preferences
         self.priceAlertNotifier = priceAlertNotifier ?? SystemPriceAlertNotifier()
         self.goldPriceClient = goldPriceClient
         self.silverPriceClient = silverPriceClient
@@ -223,6 +241,7 @@ final class BudgetStore: ObservableObject {
             lastSavedData = originalData
             migratedContexts = decoded.wasLegacy && existingFile
             errorMessage = importErrors.isEmpty ? nil : importErrors.joined(separator: " ")
+            resolveRememberedContext()
         } catch {
             file = Self.placeholderFile
             isLoadBlocked = true
@@ -313,7 +332,7 @@ final class BudgetStore: ObservableObject {
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
             privateDataDirectory: privateDataDirectory, scopedFolder: folder,
             localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL,
-            preloadedData: data)
+            preloadedData: data, preferences: preferences)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             throw BudgetStorageError.invalidBudget
         }
@@ -333,7 +352,7 @@ final class BudgetStore: ObservableObject {
             silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
             privateDataDirectory: privateDataDirectory, localBackupDirectory: localBackupDirectory,
-            localBudgetURL: localBudgetURL)
+            localBudgetURL: localBudgetURL, preferences: preferences)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             throw BudgetStorageError.invalidBudget
         }
@@ -354,6 +373,7 @@ final class BudgetStore: ObservableObject {
         pendingRecoveryPath = nil
         isLoadBlocked = false
         errorMessage = reloaded.errorMessage
+        resolveRememberedContext()
     }
 
     private func loadSelectedBudget(discardPendingSave: Bool = false) async {
@@ -374,7 +394,7 @@ final class BudgetStore: ObservableObject {
                 stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
                 privateDataDirectory: privateDataDirectory, scopedFolder: folder,
                 localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL,
-                preloadedData: data)
+                preloadedData: data, preferences: preferences)
             guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
                 throw BudgetStorageError.invalidBudget
             }
@@ -539,7 +559,7 @@ final class BudgetStore: ObservableObject {
             silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
             privateDataDirectory: privateDataDirectory, scopedFolder: scopedFolder,
-            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL)
+            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL, preferences: preferences)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             errorMessage = reloaded.errorMessage
             return
@@ -552,6 +572,28 @@ final class BudgetStore: ObservableObject {
         hasPendingSave = false
         pendingRecoveryPath = nil
         errorMessage = reloaded.errorMessage
+        resolveRememberedContext()
+    }
+
+    /// Applies a change to the context list in memory; the caller saves it. Returns whether anything changed.
+    func changeContexts(_ change: (inout MoneyMapFile) -> Bool) -> Bool {
+        var updated = file
+        guard change(&updated) else { return false }
+        file = updated
+        return true
+    }
+
+    /// Makes `id` the active context and remembers it on this Mac. Ignores ids missing from the file.
+    func applyActiveContext(_ id: String) {
+        guard file.context(id: id) != nil else { return }
+        activeContextID = id
+        preferences.set(id, forKey: Self.activeContextKey)
+    }
+
+    /// Activates the context remembered on this Mac, or the personal one when the file no longer has it.
+    private func resolveRememberedContext() {
+        let remembered = preferences.string(forKey: Self.activeContextKey)
+        activeContextID = remembered.flatMap { file.context(id: $0)?.id } ?? FinanceContext.personalID
     }
 
     func retryLoad() {
@@ -577,7 +619,7 @@ final class BudgetStore: ObservableObject {
             silverPriceClient: silverPriceClient, cryptoPriceClient: cryptoPriceClient,
             stockMarketPriceClient: stockMarketPriceClient, stockFXRateClient: stockFXRateClient,
             privateDataDirectory: privateDataDirectory, scopedFolder: scopedFolder,
-            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL)
+            localBackupDirectory: localBackupDirectory, localBudgetURL: localBudgetURL, preferences: preferences)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
             errorMessage = reloaded.errorMessage
             return
@@ -588,5 +630,6 @@ final class BudgetStore: ObservableObject {
         pendingContextsBackup = reloaded.pendingContextsBackup
         isLoadBlocked = false
         errorMessage = reloaded.errorMessage
+        resolveRememberedContext()
     }
 }

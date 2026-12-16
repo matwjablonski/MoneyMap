@@ -1,0 +1,208 @@
+import Foundation
+import Testing
+@testable import MyWallet
+
+private let activeContextKey = "MoneyMap.activeContextID"
+
+private struct SwitchingFixture {
+    let root: URL
+    let url: URL
+    let defaults: UserDefaults
+    let original: BudgetDocument
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        url = root.appendingPathComponent("budget.json")
+        defaults = UserDefaults(suiteName: UUID().uuidString)!
+        original = BudgetDocument(
+            months: ["2026-12"],
+            entries: [BudgetEntry(id: "rent", name: "Czynsz", category: "Dom",
+                                  amounts: ["2026-12": 2_000], paid: [:])],
+            income: [:], reserve: ["2026-12": 150], sourceTotals: [:])
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(MoneyMapFile(personal: original)).write(to: url)
+    }
+
+    @MainActor func makeStore() -> BudgetStore {
+        let store = BudgetStore(fileURL: url, preferences: defaults)
+        store.monthProvider = { "2026-12" }
+        return store
+    }
+
+    func changeFileBehindStore() throws {
+        var changed = try decodedFile(Data(contentsOf: url))
+        changed.personal.reserve["2026-12"] = 7
+        try JSONEncoder().encode(changed).write(to: url)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+@Test @MainActor func dataEnteredInCompanyStaysInCompany() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+
+    let companyID = try #require(store.addContext(name: "Spółka", kind: .limitedCompany))
+    #expect(store.activeContextID == companyID)
+    store.document.reserve["2026-12"] = 900
+    store.document.entries.append(BudgetEntry(id: "fuel", name: "Paliwo", category: "Auto",
+                                              amounts: ["2026-12": 300], paid: [:]))
+    store.save()
+    #expect(!store.hasPendingSave)
+
+    #expect(store.switchContext(to: FinanceContext.personalID))
+    #expect(store.document.reserve == fixture.original.reserve)
+    #expect(store.document.entries == fixture.original.entries)
+
+    #expect(store.switchContext(to: companyID))
+    #expect(store.document.reserve["2026-12"] == 900)
+    let saved = try decodedFile(Data(contentsOf: fixture.url))
+    #expect(saved[document: companyID]?.reserve["2026-12"] == 900)
+    #expect(saved.personal.reserve == fixture.original.reserve)
+}
+
+@Test @MainActor func activeContextIsRememberedPerMac() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+
+    let reopened = fixture.makeStore()
+
+    #expect(reopened.activeContextID == jdgID)
+    #expect(reopened.activeContext.name == "JDG")
+    #expect(fixture.defaults.string(forKey: activeContextKey) == jdgID)
+}
+
+@Test @MainActor func unknownRememberedContextFallsBackToPersonal() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    fixture.defaults.set("removed-on-another-mac", forKey: activeContextKey)
+
+    let store = fixture.makeStore()
+
+    #expect(store.activeContextID == FinanceContext.personalID)
+    #expect(store.document.reserve == fixture.original.reserve)
+    #expect(!store.switchContext(to: "removed-on-another-mac"))
+    #expect(store.activeContextID == FinanceContext.personalID)
+}
+
+@Test @MainActor func removingActiveContextSwitchesToPersonal() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+
+    #expect(store.removeContext(id: jdgID))
+
+    #expect(store.activeContextID == FinanceContext.personalID)
+    #expect(store.contexts.map(\.id) == [FinanceContext.personalID])
+    #expect(fixture.defaults.string(forKey: activeContextKey) == FinanceContext.personalID)
+    #expect(try decodedFile(Data(contentsOf: fixture.url)).context(id: jdgID) == nil)
+}
+
+@Test @MainActor func personalCannotBeRemoved() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+
+    #expect(!store.removeContext(id: FinanceContext.personalID))
+    #expect(store.contexts.count == 1)
+    #expect(store.activeContextID == FinanceContext.personalID)
+}
+
+@Test @MainActor func renamingContextIsSaved() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+
+    #expect(store.renameContext(id: jdgID, to: "  Firma  "))
+
+    #expect(store.activeContext.name == "Firma")
+    #expect(try decodedFile(Data(contentsOf: fixture.url)).context(id: jdgID)?.name == "Firma")
+}
+
+@Test @MainActor func failedSaveRollsBackContextChanges() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    try fixture.changeFileBehindStore()
+
+    let id = store.addContext(name: "Spółka", kind: .limitedCompany)
+
+    #expect(id == nil)
+    #expect(store.hasPendingSave)
+    #expect(store.contexts.count == 1)
+    #expect(store.activeContextID == FinanceContext.personalID)
+    #expect(fixture.defaults.string(forKey: activeContextKey) == nil)
+}
+
+@Test @MainActor func cannotSwitchWhileSaveIsPending() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+    #expect(store.switchContext(to: FinanceContext.personalID))
+    try fixture.changeFileBehindStore()
+    store.document.reserve["2026-12"] = 1
+    store.save()
+    #expect(store.hasPendingSave)
+
+    #expect(!store.canChangeContexts)
+    #expect(!store.switchContext(to: jdgID))
+    #expect(store.activeContextID == FinanceContext.personalID)
+    #expect(store.addContext(name: "Spółka", kind: .limitedCompany) == nil)
+}
+
+@Test @MainActor func switchingClearsPriceErrorsWithoutSaving() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+    let savedBytes = try Data(contentsOf: fixture.url)
+    store.goldPriceError = "gold"
+    store.silverPriceError = "silver"
+    store.cryptoPriceErrors = ["btc": "error"]
+    store.stockPriceErrors = ["ng": "error"]
+    store.stockPriceProgress = "1/2"
+    store.investmentIncomeRateErrors = ["x": "error"]
+    store.attemptedAutomaticGoldPrice = true
+    store.attemptedAutomaticSilverPrice = true
+    store.attemptedAutomaticCryptoIDs = ["btc"]
+
+    #expect(store.switchContext(to: FinanceContext.personalID))
+
+    #expect(store.goldPriceError == nil)
+    #expect(store.silverPriceError == nil)
+    #expect(store.cryptoPriceErrors.isEmpty)
+    #expect(store.stockPriceErrors.isEmpty)
+    #expect(store.stockPriceProgress == nil)
+    #expect(store.investmentIncomeRateErrors.isEmpty)
+    #expect(!store.attemptedAutomaticGoldPrice)
+    #expect(!store.attemptedAutomaticSilverPrice)
+    #expect(store.attemptedAutomaticCryptoIDs.isEmpty)
+    #expect(try Data(contentsOf: fixture.url) == savedBytes)
+    #expect(store.switchContext(to: jdgID))
+}
+
+@Test @MainActor func reloadKeepsRememberedContext() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+    try fixture.changeFileBehindStore()
+    store.document.reserve["2026-12"] = 5
+    store.save()
+    #expect(store.hasPendingSave)
+    #expect(store.pendingRecoveryPath != nil)
+
+    store.discardPendingSave()
+
+    #expect(!store.hasPendingSave)
+    #expect(store.activeContextID == jdgID)
+    #expect(store.file.personal.reserve["2026-12"] == 7)
+}
