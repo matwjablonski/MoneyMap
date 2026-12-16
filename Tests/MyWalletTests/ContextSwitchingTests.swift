@@ -261,3 +261,21 @@ private struct SwitchingFixture {
     #expect(store.hasPendingSave)
     #expect(store.activeContext.name == "JDG")
 }
+
+@Test @MainActor func blockedContextMenuExplainsWhy() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    #expect(store.contextChangeBlockedReason == nil)
+    try fixture.changeFileBehindStore()
+    store.document.reserve["2026-12"] = 1
+    store.save()
+    #expect(store.hasPendingSave)
+    #expect(store.contextChangeBlockedReason?.contains("zapis") == true)
+
+    let broken = fixture.root.appendingPathComponent("broken.json")
+    try Data("{broken".utf8).write(to: broken)
+    let blocked = BudgetStore(fileURL: broken, preferences: fixture.defaults)
+    #expect(blocked.isLoadBlocked)
+    #expect(blocked.contextChangeBlockedReason?.contains("wczytany") == true)
+}

@@ -34,6 +34,18 @@ extension BudgetStore {
     /// Contexts are switched and changed only when the data can be edited and nothing waits to be saved.
     var canChangeContexts: Bool { !isLoading && !isLoadBlocked && !hasPendingSave }
 
+    /// Why contexts cannot be switched or changed right now; nil when they can.
+    var contextChangeBlockedReason: String? {
+        if isLoading { return "Trwa wczytywanie budżetu. Kontekst można zmienić po jego zakończeniu." }
+        if isLoadBlocked {
+            return "Budżet nie został wczytany. Kontekst można zmienić po ponownym wczytaniu danych."
+        }
+        if hasPendingSave {
+            return "Ostatnia zmiana czeka na zapis. Kontekst można zmienić po jej zapisaniu."
+        }
+        return nil
+    }
+
     /// Shows another context. Not a data change: nothing is saved, only the choice is remembered on this Mac.
     @discardableResult
     func switchContext(to id: String) -> Bool {
