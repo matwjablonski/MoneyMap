@@ -75,7 +75,11 @@ private func dueMonths(_ policy: InsurancePolicy) -> [String] {
     ("2026-03-15", "2027-03-14", .monthly, "2026-04",
      ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09",
       "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]),
-    ("2026-03-10", "2026-03-20", .annual, "2026-03", ["2026-03"])
+    ("2026-03-10", "2026-03-20", .annual, "2026-03", ["2026-03"]),
+    // A few days over a whole number of months is not another payment.
+    ("2026-03-15", "2027-03-15", .annual, "2026-03", ["2026-03"]),
+    ("2027-01-01", "2027-07-03", .semiannual, "2027-01", ["2027-01"]),
+    ("2028-03-01", "2030-03-01", .annual, "2028-03", ["2028-03", "2029-03"])
 ]) func paymentCountFollowsTheTermLength(start: String, end: String, frequency: PremiumFrequency,
                                          first: String, expected: [String]) {
     #expect(dueMonths(protectionPolicy(start: start, end: end, frequency: frequency, firstPayment: first)) == expected)
@@ -248,6 +252,22 @@ func renewalPaymentsNeverOverlapThePreviousTerm(frequency: PremiumFrequency, fir
     let renewed = try #require(protectionPolicy(start: "2026-03-10", end: "2026-03-20").renewed(id: "n"))
     #expect(renewed.coverStartDate == "2026-03-21")
     #expect(renewed.coverEndDate == "2026-03-31")
+}
+
+@Test(arguments: [
+    ("2026-07-01", "2026-12-31", "2027-01-01", "2027-06-30"),
+    ("2026-03-01", "2028-02-29", "2028-03-01", "2030-02-28"),
+    ("2026-03-15", "2027-03-15", "2027-03-16", "2028-03-16")
+]) func renewalKeepsWholeCalendarMonths(start: String, end: String, newStart: String, newEnd: String) throws {
+    let renewed = try #require(protectionPolicy(start: start, end: end).renewed(id: "n"))
+    #expect(renewed.coverStartDate == newStart)
+    #expect(renewed.coverEndDate == newEnd)
+}
+
+@Test func renewalOfASameDateTermDoesNotShareAPaymentMonth() throws {
+    let policy = protectionPolicy(end: "2027-03-15")
+    let renewed = try #require(policy.renewed(id: "next"))
+    #expect(Set(dueMonths(policy)).isDisjoint(with: dueMonths(renewed)))
 }
 
 @Test func lifePolicyCannotBeRenewed() {

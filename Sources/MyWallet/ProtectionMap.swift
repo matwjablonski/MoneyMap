@@ -128,7 +128,8 @@ extension InsurancePolicy {
               let coverEndDate, let end = ProtectionDay.date(coverEndDate), start <= end,
               let following = calendar.date(byAdding: .day, value: 1, to: end) else { return nil }
         let length = calendar.dateComponents([.month, .day], from: start, to: following)
-        let months = (length.month ?? 0) + ((length.day ?? 0) > 0 ? 1 : 0)
+        // Nearest whole month: 15 March to 15 March next year is still a one-year term.
+        let months = (length.month ?? 0) + ((length.day ?? 0) >= 15 ? 1 : 0)
         let interval = (premiumFrequency ?? .monthly).intervalMonths
         return max(1, (months + interval - 1) / interval)
     }
@@ -151,10 +152,14 @@ extension InsurancePolicy {
               let coverStartDate, let start = ProtectionDay.date(coverStartDate),
               let coverEndDate, let end = ProtectionDay.date(coverEndDate),
               let newStart = calendar.date(byAdding: .day, value: 1, to: end),
-              let oneYearEnd = calendar.date(byAdding: DateComponents(year: 1, day: -1), to: start),
+              let length = Optional(calendar.dateComponents([.month, .day], from: start, to: newStart)),
               let days = calendar.dateComponents([.day], from: start, to: end).day else { return nil }
-        let newEnd = end == oneYearEnd
-            ? calendar.date(byAdding: DateComponents(year: 1, day: -1), to: newStart)
+        let months = length.month ?? 0
+        let wholeMonths = months > 0 && calendar.date(byAdding: .month, value: months, to: start) == newStart
+        // A term one day over whole months (15 March to 15 March) keeps its months too.
+        let oneDayOver = months > 0 && calendar.date(byAdding: .month, value: months, to: start) == end
+        let newEnd = wholeMonths || oneDayOver
+            ? calendar.date(byAdding: DateComponents(month: months, day: wholeMonths ? -1 : 0), to: newStart)
             : calendar.date(byAdding: .day, value: days, to: newStart)
         guard let newEnd else { return nil }
         var result = self
