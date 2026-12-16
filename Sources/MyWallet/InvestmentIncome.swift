@@ -31,6 +31,8 @@ struct InvestmentIncome: Identifiable, Codable, Equatable {
     var fxRateTenThousandthsPLN: Int? = nil
     var account: StockAccount?
     var platform: String?
+    /// Tax taken before the dividend arrived, in its currency; the amount stays what was received.
+    var withheldTaxCents: Int? = nil
 
     var year: String { String(date.prefix(4)) }
     var effectivePLNCents: Int? { currency == .pln ? amountCents : amountPLNCents }
@@ -38,6 +40,7 @@ struct InvestmentIncome: Identifiable, Codable, Equatable {
         date.count == 10 && PropertyPeriod.isValid(date) && date <= LoanDates.format(Date()) &&
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && amountCents > 0 &&
         (currency != .pln || amountPLNCents == nil || amountPLNCents == amountCents) &&
+        (withheldTaxCents ?? 0) >= 0 &&
         (amountPLNCents.map { $0 >= 0 } ?? true) &&
         (fxRateDate == nil && fxRateTenThousandthsPLN == nil ||
             (currency != .pln && fxRateDate?.count == 10 &&

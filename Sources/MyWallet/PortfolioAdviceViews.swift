@@ -120,6 +120,7 @@ struct PortfolioAdviceWorkspaceView: View {
                     Text(suggestion.name).font(.headline)
                     Text(suggestion.kind.title).font(.caption).foregroundStyle(.secondary)
                 }
+                if let mark = suggestion.allocation { AllocationBadge(mark: mark) }
                 Spacer()
                 Label(suggestion.verdict.title, systemImage: suggestion.verdict.symbol)
                     .font(.headline).foregroundStyle(suggestion.verdict.color)

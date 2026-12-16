@@ -178,6 +178,7 @@ struct StockAccountView: View {
                 Text("\(instrument.name) · \(instrument.symbol)").font(.title2.bold())
                 Text(account.title).foregroundStyle(.secondary)
                 Text(stockClassification(instrument)).foregroundStyle(.secondary)
+                if let mark = store.document.stockAllocationMarks()[instrument.id] { AllocationBadge(mark: mark) }
             }
             HStack(spacing: 18) {
                 Text("Kupiono: \(StockShares.format(position?.boughtShares ?? 0))")

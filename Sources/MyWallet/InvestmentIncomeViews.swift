@@ -264,6 +264,7 @@ private struct InvestmentIncomeEditor: View {
     let onSave: (InvestmentIncome) -> Void
     @State private var amount = ""
     @State private var amountPLN = ""
+    @State private var withheldTax = ""
     @State private var fetching = false
     @State private var rateError: String?
     @State private var rateInfo: String?
@@ -298,6 +299,9 @@ private struct InvestmentIncomeEditor: View {
                     ForEach(CashCurrency.allCases) { Text($0.rawValue).tag($0) }
                 }
                 TextField("Kwota", text: $amount)
+                if entry.kind == .dividend {
+                    TextField("Pobrany podatek (\(entry.currency.rawValue), opcjonalnie)", text: $withheldTax)
+                }
                 if entry.currency != .pln {
                     HStack {
                         TextField("Równowartość w PLN", text: $amountPLN)
@@ -332,15 +336,18 @@ private struct InvestmentIncomeEditor: View {
                     guard let parsed = Money.parse(amount) else { return }
                     entry.amountCents = parsed
                     entry.amountPLNCents = entry.currency == .pln ? nil : Money.parse(amountPLN)
+                    entry.withheldTaxCents = entry.kind == .dividend ? Money.parse(withheldTax) : nil
                     if onSaveIfValid() { dismiss() }
                 }.buttonStyle(.borderedProminent)
                     .disabled(Money.parse(amount) == nil || Money.parse(amount) == 0 ||
                         (entry.currency != .pln && !amountPLN.isEmpty && Money.parse(amountPLN) == nil) ||
+                        (entry.kind == .dividend && !withheldTax.isEmpty && Money.parse(withheldTax) == nil) ||
                         (entry.kind == .dividend && (entry.account == nil || resolve(entry.name) == nil)))
             }
         }.padding(24).frame(width: 670)
             .onAppear {
                 amount = String(format: "%.2f", Double(entry.amountCents) / 100)
+                withheldTax = entry.withheldTaxCents.map { String(format: "%.2f", Double($0) / 100) } ?? ""
                 amountPLN = entry.amountPLNCents.map { String(format: "%.2f", Double($0) / 100) } ?? ""
                 if let date = entry.fxRateDate, let rate = entry.fxRateTenThousandthsPLN {
                     rateInfo = "Kurs NBP z \(date): \(CashRate.format(rate)) zł/\(entry.currency.rawValue)"

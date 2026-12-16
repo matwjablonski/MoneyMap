@@ -38,6 +38,34 @@ private func portfolio(techTarget: Int = 2_000, applePrice: Int = 1_000_000) -> 
     #expect(apple.reasons.contains { $0.contains("Technologia: 15,0% przy celu 20,0%") && $0.contains(Money.format(50_000)) })
 }
 
+@Test func thePolicyStopsAdvisingPurchasesFromTheLimitLevelUp() {
+    // Apple is 15% of the shares, above the 7% from which purchases are held back.
+    for price in [1_000_000, 1_300_000] {
+        var document = portfolio(applePrice: price)
+        ok(document.setStockAllocationPolicy(.example))
+        let apple = PortfolioAdvisor.advice(for: document).suggestions.first
+        #expect(apple?.verdict == .hold)
+        #expect(apple?.allocation?.level == .risk)
+        #expect(apple?.reasons.contains { $0.contains("Weryfikacja ryzyka") && $0.contains("polityka alokacji") } == true)
+    }
+}
+
+@Test func theLimitLevelItselfStopsAdvisingPurchases() {
+    var document = portfolio()
+    ok(document.setStockAllocationPolicy(StockAllocationPolicy(boundaryTenths: [10, 30, 50, 150, 300])))
+    let apple = PortfolioAdvisor.advice(for: document).suggestions.first
+    #expect(apple?.allocation?.level == .limit)
+    #expect(apple?.verdict == .hold)
+}
+
+@Test func belowTheLimitThePolicyOnlyMarksTheSuggestion() {
+    var document = portfolio()
+    ok(document.setStockAllocationPolicy(StockAllocationPolicy(boundaryTenths: [10, 30, 50, 200, 300])))
+    let apple = PortfolioAdvisor.advice(for: document).suggestions.first
+    #expect(apple?.verdict == .buy)
+    #expect(apple?.allocation == AllocationMark(level: .conviction, shareTenths: 150))
+}
+
 @Test func cheapStockInAnOverweightSectorIsHeldBack() {
     let advice = PortfolioAdvisor.advice(for: portfolio(techTarget: 1_000))
     #expect(advice.suggestions.first?.verdict == .hold)
