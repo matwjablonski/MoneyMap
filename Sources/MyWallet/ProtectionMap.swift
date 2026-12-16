@@ -43,7 +43,7 @@ enum ProtectionArea: String, Codable, CaseIterable, Identifiable {
         case .lifeHealth: return "heart"
         case .incomeLoss: return "briefcase"
         case .civilLiability: return "shield"
-        case .legal: return "building.columns"
+        case .legal: return "scale.3d"
         }
     }
 }

@@ -8,6 +8,7 @@ enum Section: String, CaseIterable, Identifiable {
     case loans = "Kredyty"
     case liabilities = "Zobowiązania"
     case insurance = "Ubezpieczenia"
+    case protectionMap = "Mapa ochrony"
     case investments = "Inwestycje"
     case investmentIncome = "Zyski z inwestycji"
     case watchlist = "Obserwowane"
@@ -21,7 +22,7 @@ enum Section: String, CaseIterable, Identifiable {
     var usesMonth: Bool {
         switch self {
         case .overview, .expenses, .income, .loans: return true
-        case .netWorth, .liabilities, .insurance, .investments, .investmentIncome, .watchlist, .advice,
+        case .netWorth, .liabilities, .insurance, .protectionMap, .investments, .investmentIncome, .watchlist, .advice,
              .realEstate, .movables, .cash, .savings, .settings: return false
         }
     }
@@ -34,6 +35,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .loans: return "building.columns"
         case .liabilities: return "creditcard"
         case .insurance: return "checkmark.shield"
+        case .protectionMap: return "shield.lefthalf.filled"
         case .investments: return "chart.line.uptrend.xyaxis"
         case .investmentIncome: return "chart.bar.xaxis"
         case .watchlist: return "bell.badge"
@@ -136,6 +138,7 @@ struct BudgetView: View {
                                 case .loans: LoanWorkspaceView(month: selectedMonth)
                                 case .liabilities: LiabilityWorkspaceView(selectedID: $selectedLiabilityID, tab: $liabilityTab)
                                 case .insurance: InsuranceWorkspaceView()
+                                case .protectionMap: ProtectionMapView()
                                 case .investments: InvestmentWorkspaceView()
                                 case .investmentIncome: InvestmentIncomeWorkspaceView()
                                 case .watchlist: PriceWatchWorkspaceView(showAdvice: { section = .advice })

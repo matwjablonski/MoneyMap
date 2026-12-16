@@ -54,7 +54,8 @@ struct InsuranceWorkspaceView: View {
                     set: { selectedPolicyID = $0 }
                 )) {
                     ForEach(policies) { policy in
-                        Text("\(policy.insurer) · \(policy.policyNumber) · \(policy.insuredPerson)").tag(policy.id)
+                        Text("\(policy.insurer) · \(policy.policyNumber) · \(policy.insuredPerson)\(policy.coverEndDate.map { " · do \($0)" } ?? "")")
+                            .tag(policy.id)
                     }
                 }
                 .pickerStyle(.menu)
@@ -112,12 +113,19 @@ struct InsuranceWorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if policy.effectiveType == .protection {
+                    Button("Odnów") { editedPolicy = policy.renewed(id: UUID().uuidString) }
+                        .help("Tworzy polisę na kolejny okres. Obecna i jej składki zostają bez zmian.")
+                }
                 Button("Edytuj") { editedPolicy = policy }
                 Button(role: .destructive) { policyPendingDeletion = policy } label: {
                     Image(systemName: "trash")
                 }
                 .accessibilityLabel("Usuń polisę \(policy.policyNumber)")
             }
+            if policy.effectiveType == .protection {
+                ProtectionPolicyDetails(policy: policy)
+            } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Kwota na wypadek śmierci").font(.caption).foregroundStyle(.secondary)
                 Text(Money.format(policy.deathBenefitCents)).font(.title3.bold())
@@ -140,6 +148,7 @@ struct InsuranceWorkspaceView: View {
                     }
                 }
             }
+            }
         }
         .padding(20)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
@@ -156,6 +165,10 @@ private struct InsurancePolicyEditor: View {
     @State private var premiumStart: String
     @State private var premiumEnd: String
     @State private var error: String?
+    @State private var coverStart: Date
+    @State private var coverEnd: Date
+    @State private var coverages: [CoverageDraft]
+    @State private var frequency: PremiumFrequency
     let onSave: (InsurancePolicy) -> Bool
 
     init(policy: InsurancePolicy, onSave: @escaping (InsurancePolicy) -> Bool) {
@@ -165,6 +178,13 @@ private struct InsurancePolicyEditor: View {
         _premium = State(initialValue: policy.monthlyPremiumCents.map(insuranceNumberInput) ?? "")
         _premiumStart = State(initialValue: policy.premiumStartMonth ?? "")
         _premiumEnd = State(initialValue: policy.premiumEndMonth ?? "")
+        let today = ProtectionDay.date(ProtectionDay.today())!
+        let start = policy.coverStartDate.flatMap(ProtectionDay.date) ?? today
+        _coverStart = State(initialValue: start)
+        _coverEnd = State(initialValue: policy.coverEndDate.flatMap(ProtectionDay.date)
+            ?? ProtectionDay.calendar.date(byAdding: DateComponents(year: 1, day: -1), to: start)!)
+        _coverages = State(initialValue: policy.coverages?.map(CoverageDraft.init) ?? [CoverageDraft()])
+        _frequency = State(initialValue: policy.premiumFrequency ?? .annual)
         _beneficiaries = State(initialValue: policy.beneficiaries.map {
             BeneficiaryDraft(id: $0.id, fullName: $0.fullName,
                              percentage: insuranceNumberInput($0.shareBasisPoints))
@@ -194,10 +214,15 @@ private struct InsurancePolicyEditor: View {
                     LabeledContent("Opis produktu (opcjonalnie)") {
                         TextField("Np. emerytura z oszczędzaniem", text: $policy.kind)
                     }
-                    LabeledContent("Kwota na wypadek śmierci (PLN)") {
-                        TextField("0,00", text: $benefit)
+                    if type != .protection {
+                        LabeledContent("Kwota na wypadek śmierci (PLN)") {
+                            TextField("0,00", text: $benefit)
+                        }
                     }
-                    if type == .life {
+                    if type == .protection {
+                        ProtectionPolicyFields(coverStart: $coverStart, coverEnd: $coverEnd, coverages: $coverages,
+                                               premium: $premium, frequency: $frequency, firstPayment: $premiumStart)
+                    } else if type == .life {
                         LabeledContent("Składka miesięczna (PLN)") {
                             TextField("0,00", text: $premium)
                         }
@@ -215,6 +240,7 @@ private struct InsurancePolicyEditor: View {
                     }
                 }
                 .textFieldStyle(.roundedBorder)
+                if type != .protection {
                 HStack {
                     Text("Uposażeni").font(.headline)
                     Spacer()
@@ -244,6 +270,7 @@ private struct InsurancePolicyEditor: View {
                 }
                 Text("Jeśli wskazujesz uposażonych, ich udziały muszą sumować się do 100%. Możesz podać dwa miejsca po przecinku.")
                     .font(.caption).foregroundStyle(.secondary)
+                }
                 if let error { Text(error).foregroundStyle(.red) }
                 HStack {
                     Spacer()
@@ -257,13 +284,13 @@ private struct InsurancePolicyEditor: View {
     }
 
     private func save() {
-        guard let cents = Money.parse(benefit) else {
+        guard let cents = type == .protection ? 0 : Money.parse(benefit) else {
             error = "Podaj prawidłową kwotę na wypadek śmierci. Wpisz 0, jeśli polisa jej nie przewiduje."
             return
         }
         var premiumCents: Int? = nil
         let premiumText = premium.trimmingCharacters(in: .whitespacesAndNewlines)
-        if type == .life, !premiumText.isEmpty {
+        if type != .investment, !premiumText.isEmpty {
             guard let value = Money.parse(premiumText), value >= 0 else {
                 error = "Podaj prawidłową kwotę składki miesięcznej."
                 return
@@ -278,8 +305,34 @@ private struct InsurancePolicyEditor: View {
             error = "Okres składki podaj jako RRRR-MM; początek nie może być po końcu."
             return
         }
+        var parsedCoverages: [InsuranceCoverage] = []
+        if type == .protection {
+            guard ProtectionDay.text(coverStart) <= ProtectionDay.text(coverEnd) else {
+                error = "Początek ochrony nie może być po jej końcu."
+                return
+            }
+            guard !coverages.isEmpty else {
+                error = "Dodaj co najmniej jeden zakres ochrony."
+                return
+            }
+            for draft in coverages {
+                guard let coverage = draft.coverage() else {
+                    error = "Podaj prawidłową sumę ubezpieczenia albo zostaw pole puste."
+                    return
+                }
+                guard coverage.isValid else {
+                    error = "Podaj nazwę każdego zakresu ochrony."
+                    return
+                }
+                parsedCoverages.append(coverage)
+            }
+            guard start.isEmpty ? (premiumCents ?? 0) == 0 : InsurancePolicy.isValidMonth(start) else {
+                error = "Podaj miesiąc pierwszej płatności jako RRRR-MM."
+                return
+            }
+        }
         var parsed: [InsuranceBeneficiary] = []
-        for draft in beneficiaries {
+        for draft in type == .protection ? [] : beneficiaries {
             guard let share = Money.parse(draft.percentage), (1...10_000).contains(share) else {
                 error = "Udział każdej osoby musi być większy od 0% i nie większy od 100%."
                 return
@@ -300,6 +353,16 @@ private struct InsurancePolicyEditor: View {
             policy.premiumStartMonth = start.isEmpty ? nil : start
             policy.premiumEndMonth = end.isEmpty ? nil : end
         }
+        let isProtection = type == .protection
+        if isProtection {
+            policy.monthlyPremiumCents = premiumCents
+            policy.premiumStartMonth = start.isEmpty ? nil : start
+            policy.premiumEndMonth = nil
+        }
+        policy.coverages = isProtection ? parsedCoverages : nil
+        policy.coverStartDate = isProtection ? ProtectionDay.text(coverStart) : nil
+        policy.coverEndDate = isProtection ? ProtectionDay.text(coverEnd) : nil
+        policy.premiumFrequency = isProtection ? frequency : nil
         policy.beneficiaries = parsed
         guard policy.isValid else {
             error = "Uzupełnij dane polisy i nazwiska osób. Udziały uposażonych muszą sumować się do 100%."
