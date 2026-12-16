@@ -14,6 +14,11 @@ struct InsuranceWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var editedPolicy: InsurancePolicy?
     @State private var policyPendingDeletion: InsurancePolicy?
+    @State private var selectedPolicyID = ""
+
+    private var selectedPolicy: InsurancePolicy? {
+        policies.first { $0.id == selectedPolicyID } ?? policies.first
+    }
 
     private var policies: [InsurancePolicy] {
         store.document.allInsurancePolicies.sorted {
@@ -43,15 +48,25 @@ struct InsuranceWorkspaceView: View {
                 ContentUnavailableView("Brak polis", systemImage: "checkmark.shield",
                                        description: Text("Dodaj polisę i wpisz osoby uposażone."))
                     .frame(maxWidth: .infinity, minHeight: 280)
-            } else {
-                ForEach(policies) { policy in
-                    policyCard(policy)
+            } else if let selectedPolicy {
+                Picker("Polisa", selection: Binding(
+                    get: { selectedPolicy.id },
+                    set: { selectedPolicyID = $0 }
+                )) {
+                    ForEach(policies) { policy in
+                        Text("\(policy.insurer) · \(policy.policyNumber) · \(policy.insuredPerson)").tag(policy.id)
+                    }
                 }
+                .pickerStyle(.menu)
+                .frame(maxWidth: 520, alignment: .leading)
+                policyCard(selectedPolicy).id(selectedPolicy.id)
             }
         }
         .sheet(item: $editedPolicy) { policy in
             InsurancePolicyEditor(policy: policy) { updated in
-                store.upsertInsurancePolicy(updated)
+                let saved = store.upsertInsurancePolicy(updated)
+                if saved { selectedPolicyID = updated.id }
+                return saved
             }
         }
         .confirmationDialog("Usunąć polisę?", isPresented: Binding(
