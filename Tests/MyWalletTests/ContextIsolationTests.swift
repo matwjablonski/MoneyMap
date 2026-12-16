@@ -505,3 +505,61 @@ private func euroCash(id: String = "cash-eur") -> CashPosition {
     #expect(store.document.cashQuote(for: .eur) == manual)
     #expect(store.cashQuoteError == nil)
 }
+
+@Test @MainActor func newContextStartsWithUsableGoldAndSilver() throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let store = BudgetStore(fileURL: fixture.url, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.save()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+    #expect(store.activeContextID == jdgID)
+    #expect(store.document.gold?.purchases.isEmpty == true)
+    #expect(store.document.silver?.purchases.isEmpty == true)
+
+    store.upsertGoldPurchase(GoldPurchase(id: "g1", date: "2026-12-01", quantityTenThousandthGrams: 311_035,
+                                          pricePerGramCents: 45_000, amountCents: 1_399_658))
+    store.upsertSilverPurchase(MetalPurchase(id: "s1", date: "2026-12-01", quantityTenThousandthGrams: 311_035,
+                                             pricePerGramCents: 500, amountCents: 15_552))
+    #expect(store.document.gold?.purchases.map(\.id) == ["g1"])
+    #expect(store.document.silver?.purchases.map(\.id) == ["s1"])
+    let saved = try fixture.savedFile()
+    #expect(saved[document: jdgID]?.gold?.purchases.map(\.id) == ["g1"])
+    #expect(saved[document: jdgID]?.silver?.purchases.map(\.id) == ["s1"])
+}
+
+@Test func emptyNewContextMetalsAddNoValue() throws {
+    var file = MoneyMapFile(personal: MoneyMapFile.emptyDocument(month: "2026-12"))
+    let added = file.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let id = try #require(added)
+    let document = try #require(file[document: id])
+    #expect(document.gold != nil)
+    #expect(document.silver != nil)
+
+    let overview = OverviewFinanceSnapshot(document: document)
+    #expect(overview.assets.isEmpty)
+    #expect(overview.assetsWithoutQuote.isEmpty)
+    let family = FamilyBalanceSnapshot(document: document)
+    #expect(family.assetTotalCents == 0)
+    #expect(document.watchableAssets.isEmpty)
+}
+
+@Test @MainActor func loadingGivesExistingBusinessContextsMetalsAndLeavesPersonalAlone() throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+    var personal = MoneyMapFile.emptyDocument(month: "2026-12")
+    personal.silver = MetalPortfolio(purchases: [], holdings: [], pricePerOunceCents: 0,
+                                     sourceDescription: nil, quoteSource: .silverSpot)
+    var file = MoneyMapFile(personal: personal)
+    file.contexts.append(FinanceContext(id: "jdg", name: "JDG", kind: .soleProprietorship,
+                                        document: MoneyMapFile.emptyDocument(month: "2026-12")))
+    try JSONEncoder().encode(file).write(to: fixture.url)
+
+    let store = BudgetStore(fileURL: fixture.url, preferences: fixture.defaults)
+
+    #expect(!store.isLoadBlocked)
+    #expect(store.file.personal.gold == nil)
+    #expect(store.file[document: "jdg"]?.gold?.purchases.isEmpty == true)
+    #expect(store.file[document: "jdg"]?.silver?.purchases.isEmpty == true)
+}

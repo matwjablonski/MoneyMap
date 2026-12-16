@@ -94,9 +94,21 @@ struct MoneyMapFile: Codable {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard kind != .personal, !trimmed.isEmpty else { return nil }
         let id = UUID().uuidString
-        contexts.append(FinanceContext(id: id, name: trimmed, kind: kind,
-                                       document: Self.emptyDocument(month: month)))
+        var document = Self.emptyDocument(month: month)
+        document.initializeBusinessMetalsIfNeeded()
+        contexts.append(FinanceContext(id: id, name: trimmed, kind: kind, document: document))
         return id
+    }
+
+    /// Gives every context other than the personal one usable gold and silver portfolios
+    /// (contexts added before they started with them). Returns whether anything changed.
+    @discardableResult
+    mutating func initializeBusinessMetalsIfNeeded() -> Bool {
+        var changed = false
+        for index in contexts.indices where contexts[index].id != FinanceContext.personalID {
+            if contexts[index].document.initializeBusinessMetalsIfNeeded() { changed = true }
+        }
+        return changed
     }
 
     mutating func renameContext(id: String, to name: String) -> Bool {

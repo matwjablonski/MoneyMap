@@ -220,6 +220,7 @@ final class BudgetStore: ObservableObject {
             migratedStockQuantity = existingFile && sourceData.range(of: Data("\"quantityTenThousandthShares\"".utf8)) != nil
             let decoded = try MoneyMapFile.decode(from: sourceData)
             var loadedFile = decoded.file
+            loadedFile.initializeBusinessMetalsIfNeeded()
             var loaded = loadedFile.personal
             if !existingFile && loaded.months.isEmpty {
                 let monthFormatter = DateFormatter()

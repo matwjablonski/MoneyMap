@@ -203,7 +203,7 @@ struct MetalWorkspaceView: View {
                 }
                 Button("Anuluj", role: .cancel) { holdingPendingDeletion = nil }
             } message: { Text("Miejsce zostanie usunięte. Jego ilość \(metal.purchaseName) będzie nieprzypisana, a historia zakupów i łączna wycena pozostaną bez zmian.") }
-            .task {
+            .task(id: store.activeContextID) {
                 if metal == .gold { await store.refreshGoldPriceIfNeeded() }
                 else { await store.refreshSilverPriceIfNeeded() }
             }

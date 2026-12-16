@@ -223,6 +223,24 @@ extension BudgetDocument {
         return true
     }
 
+    /// Gives a business context empty gold and silver portfolios priced from NBP and the silver spot
+    /// service, so metals can be added there; the personal context keeps its own import and migrations.
+    @discardableResult
+    mutating func initializeBusinessMetalsIfNeeded() -> Bool {
+        var changed = false
+        if gold == nil {
+            gold = GoldPortfolio(purchases: [], holdings: [], pricePerOunceCents: 0, sourceDescription: nil,
+                                 quoteSource: .nbp, allocationVersion: 1)
+            changed = true
+        }
+        if silver == nil {
+            silver = MetalPortfolio(purchases: [], holdings: [], pricePerOunceCents: 0, sourceDescription: nil,
+                                    quoteSource: .silverSpot, allocationVersion: 1)
+            changed = true
+        }
+        return changed
+    }
+
     func portfolio(for metal: InvestmentMetal) -> MetalPortfolio? {
         metal == .gold ? gold : silver
     }
