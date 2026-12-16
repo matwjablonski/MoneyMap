@@ -129,7 +129,7 @@ private actor SuspendedCryptoPriceClient: CryptoPriceFetching {
     await client.succeed(quote)
     await newRequest.value
     await client.fail("BTC")
-    await oldRequest.value
+    #expect(await oldRequest.value == nil)
     #expect(store.document.allCryptoAssets[0].symbol == "ETH")
     #expect(store.document.allCryptoAssets[0].pricePerUnitPLNUnits == quote.pricePerUnitPLNUnits)
     #expect(store.cryptoPriceErrors[asset.id] == nil)

@@ -96,7 +96,7 @@ extension BudgetStore {
         if previousSymbol != nil && previousSymbol != asset.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
             cryptoPriceRevisions[asset.id, default: 0] += 1
             attemptedAutomaticCryptoIDs.remove(asset.id)
-            activeCryptoRequests.removeValue(forKey: asset.id)
+            activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: asset.id))
             refreshingCryptoIDs.remove(asset.id)
             cryptoPriceErrors.removeValue(forKey: asset.id)
         }
@@ -108,7 +108,7 @@ extension BudgetStore {
         if document.removeCryptoAsset(id: id) {
             cryptoPriceRevisions[id, default: 0] += 1
             attemptedAutomaticCryptoIDs.remove(id)
-            activeCryptoRequests.removeValue(forKey: id)
+            activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: id))
             refreshingCryptoIDs.remove(id)
             cryptoPriceErrors.removeValue(forKey: id)
             save()

@@ -51,6 +51,7 @@ final class BudgetStore: ObservableObject {
             if file.context(id: activeContextID) == nil {
                 activeContextID = FinanceContext.personalID
                 preferences.set(FinanceContext.personalID, forKey: Self.activeContextKey)
+                syncQuoteRefreshState()
             }
         }
     }
@@ -58,6 +59,14 @@ final class BudgetStore: ObservableObject {
     var document: BudgetDocument {
         get { file[document: activeContextID] ?? file.personal }
         set { file[document: activeContextID] = newValue }
+    }
+    /// Changes the document of the given context; false (and no change) for an unknown context
+    /// or when `change` reports that nothing changed. Lives here because `file` is settable only in this file.
+    @discardableResult
+    func updateDocument(in contextID: String, _ change: (inout BudgetDocument) -> Bool) -> Bool {
+        guard var document = file[document: contextID], change(&document) else { return false }
+        file[document: contextID] = document
+        return true
     }
     @Published var errorMessage: String?
     @Published private(set) var isLoadBlocked = false
@@ -120,16 +129,21 @@ final class BudgetStore: ObservableObject {
     let stockMarketPriceClient: any StockMarketPriceFetching
     let stockFXRateClient: any StockFXRateFetching
     var stockPriceRevisions: [String: Int] = [:]
-    /// In-flight dividend downloads and the time of the last failed one, per instrument.
-    var dividendRefreshTasks: [String: Task<Void, Never>] = [:]
-    var dividendFailures: [String: Date] = [:]
+    /// In-flight dividend downloads and the time of the last failed one, per instrument in a context.
+    var dividendRefreshTasks: [ContextScopedID: Task<Void, Never>] = [:]
+    var dividendFailures: [ContextScopedID: Date] = [:]
+    /// Price refreshes in flight per context; the published refreshing flags show only the active one.
+    var goldRefreshContextIDs: Set<String> = []
+    var silverRefreshContextIDs: Set<String> = []
+    var stockRefreshContextIDs: Set<String> = []
+    var investmentIncomeRateRequests: Set<ContextScopedID> = []
     var attemptedAutomaticGoldPrice = false
     var attemptedAutomaticSilverPrice = false
     var goldPriceRevision = 0
     var silverPriceRevision = 0
     var cryptoPriceRevisions: [String: Int] = [:]
     var attemptedAutomaticCryptoIDs: Set<String> = []
-    var activeCryptoRequests: [String: Int] = [:]
+    var activeCryptoRequests: [ContextScopedID: Int] = [:]
 
     init(fileURL: URL? = nil, goldPriceClient: any GoldPriceFetching = NBPGoldPriceClient(),
          silverPriceClient: any SilverPriceFetching = SilverSpotClient(),

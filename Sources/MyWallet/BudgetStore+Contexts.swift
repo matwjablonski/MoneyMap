@@ -1,6 +1,27 @@
 import Foundation
 
+/// An id (of an asset, an instrument or an entry) inside one context; ids are unique only within a context.
+struct ContextScopedID: Hashable {
+    let contextID: String
+    let id: String
+}
+
 extension BudgetStore {
+    /// The document of any context, for work that must stay in the context it started in.
+    func document(in contextID: String) -> BudgetDocument? {
+        file[document: contextID]
+    }
+
+    /// Shows the refreshes in flight for the active context only.
+    func syncQuoteRefreshState() {
+        let id = activeContextID
+        isRefreshingGoldPrice = goldRefreshContextIDs.contains(id)
+        isRefreshingSilverPrice = silverRefreshContextIDs.contains(id)
+        isRefreshingStockPrices = stockRefreshContextIDs.contains(id)
+        refreshingCryptoIDs = Set(activeCryptoRequests.keys.filter { $0.contextID == id }.map(\.id))
+        refreshingInvestmentIncomeRateIDs = Set(investmentIncomeRateRequests.filter { $0.contextID == id }.map(\.id))
+    }
+
     var contexts: [FinanceContext] { file.contexts }
 
     var activeContext: FinanceContext {
@@ -73,5 +94,6 @@ extension BudgetStore {
         attemptedAutomaticGoldPrice = false
         attemptedAutomaticSilverPrice = false
         attemptedAutomaticCryptoIDs = []
+        syncQuoteRefreshState()
     }
 }

@@ -1,14 +1,31 @@
 import Foundation
 
 extension BudgetStore {
-    func refreshInvestmentIncomeRate(id: String) async {
-        guard let original = document.allInvestmentIncome.first(where: { $0.id == id }),
+    /// Each refresh below works on one context: `contextID`, or the context active when it starts.
+    /// Results are written only there, and published progress and errors are updated only while that
+    /// context is the active one. The returned message is the error (nil on success), so a caller sees
+    /// the outcome even when the user has switched to another context in the meantime.
+    @discardableResult
+    func refreshInvestmentIncomeRate(id: String, in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        let request = ContextScopedID(contextID: contextID, id: id)
+        guard let original = document(in: contextID)?.allInvestmentIncome.first(where: { $0.id == id }),
               original.currency != .pln, original.amountPLNCents == nil,
               let paymentDate = LoanDates.formatter.date(from: original.date),
-              !refreshingInvestmentIncomeRateIDs.contains(id) else { return }
-        refreshingInvestmentIncomeRateIDs.insert(id)
-        investmentIncomeRateErrors.removeValue(forKey: id)
-        defer { refreshingInvestmentIncomeRateIDs.remove(id) }
+              !investmentIncomeRateRequests.contains(request) else { return nil }
+        investmentIncomeRateRequests.insert(request)
+        if contextID == activeContextID {
+            refreshingInvestmentIncomeRateIDs.insert(id)
+            investmentIncomeRateErrors.removeValue(forKey: id)
+        }
+        defer {
+            investmentIncomeRateRequests.remove(request)
+            if contextID == activeContextID { refreshingInvestmentIncomeRateIDs.remove(id) }
+        }
+        func report(_ message: String) -> String {
+            if contextID == activeContextID { investmentIncomeRateErrors[id] = message }
+            return message
+        }
         do {
             let quote = try await stockFXRateClient.fetchRate(
                 currency: original.currency.stockCurrency, on: paymentDate)
@@ -17,8 +34,8 @@ extension BudgetStore {
                   quote.effectiveDate <= original.date else {
                 throw StockFXError.invalidResponse
             }
-            guard let current = document.allInvestmentIncome.first(where: { $0.id == id }),
-                  current == original else { return }
+            guard let current = document(in: contextID)?.allInvestmentIncome.first(where: { $0.id == id }),
+                  current == original else { return nil }
             guard let amountPLN = quote.convertedCents(current.amountCents) else {
                 throw StockFXError.invalidResponse
             }
@@ -29,15 +46,14 @@ extension BudgetStore {
             updated.amountPLNCents = amountPLN
             updated.fxRateDate = quote.effectiveDate
             updated.fxRateTenThousandthsPLN = rateUnits
-            guard document.upsertInvestmentIncome(updated) else {
+            guard updateDocument(in: contextID, { $0.upsertInvestmentIncome(updated) }) else {
                 throw StockFXError.invalidResponse
             }
             save()
-            if let errorMessage {
-                investmentIncomeRateErrors[id] = errorMessage
-            }
+            if let errorMessage { return report(errorMessage) }
+            return nil
         } catch {
-            investmentIncomeRateErrors[id] = error.localizedDescription
+            return report(error.localizedDescription)
         }
     }
 
@@ -59,49 +75,82 @@ extension BudgetStore {
         await refreshGoldPrice()
     }
 
-    func refreshGoldPrice() async {
-        guard document.gold != nil, !isRefreshingGoldPrice else { return }
-        isRefreshingGoldPrice = true
-        goldPriceError = nil
+    @discardableResult
+    func refreshGoldPrice(in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        guard document(in: contextID)?.gold != nil, !goldRefreshContextIDs.contains(contextID) else { return nil }
+        goldRefreshContextIDs.insert(contextID)
+        if contextID == activeContextID {
+            isRefreshingGoldPrice = true
+            goldPriceError = nil
+        }
         let revision = goldPriceRevision
-        defer { isRefreshingGoldPrice = false }
+        defer {
+            goldRefreshContextIDs.remove(contextID)
+            if contextID == activeContextID { isRefreshingGoldPrice = false }
+        }
+        func report(_ message: String) -> String {
+            if contextID == activeContextID { goldPriceError = message }
+            return message
+        }
         do {
             let quote = try await goldPriceClient.fetchLatest()
-            guard goldPriceRevision == revision else { return }
-            if document.gold?.effectiveQuoteSource == .nbp,
-               let currentDate = document.gold?.quoteDate, quote.date < currentDate {
-                goldPriceError = "NBP zwrócił starsze notowanie. Zachowano dotychczasowy kurs."
-                return
+            guard goldPriceRevision == revision, let gold = document(in: contextID)?.gold else { return nil }
+            if gold.effectiveQuoteSource == .nbp, let currentDate = gold.quoteDate, quote.date < currentDate {
+                return report("NBP zwrócił starsze notowanie. Zachowano dotychczasowy kurs.")
             }
-            document.gold?.applyNBPQuote(quote)
+            // Only the requesting context's gold; a context without gold any more gets nothing.
+            guard updateDocument(in: contextID, { document in
+                guard document.gold != nil else { return false }
+                document.gold?.applyNBPQuote(quote)
+                return true
+            }) else { return nil }
             goldPriceRevision += 1
             save()
+            return nil
         } catch {
-            goldPriceError = "Nie udało się pobrać ceny NBP: \(error.localizedDescription). Zachowano zapisany kurs."
+            return report("Nie udało się pobrać ceny NBP: \(error.localizedDescription). Zachowano zapisany kurs.")
         }
     }
 
-    func refreshStockPrices() async {
-        guard !isRefreshingStockPrices else { return }
-        let ids = document.allStockInstruments.map(\.id)
-        guard !ids.isEmpty else { return }
-        isRefreshingStockPrices = true
+    /// Refreshes every instrument of the context; returns the first failure, if any.
+    @discardableResult
+    func refreshStockPrices(in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        guard !stockRefreshContextIDs.contains(contextID),
+              let ids = document(in: contextID)?.allStockInstruments.map(\.id), !ids.isEmpty else { return nil }
+        stockRefreshContextIDs.insert(contextID)
+        if contextID == activeContextID { isRefreshingStockPrices = true }
         defer {
-            isRefreshingStockPrices = false
-            stockPriceProgress = nil
+            stockRefreshContextIDs.remove(contextID)
+            if contextID == activeContextID {
+                isRefreshingStockPrices = false
+                stockPriceProgress = nil
+            }
         }
+        var firstFailure: String?
         for (index, id) in ids.enumerated() {
-            stockPriceProgress = "Pobieranie \(index + 1)/\(ids.count)"
-            await refreshStockPrice(id: id)
+            if contextID == activeContextID { stockPriceProgress = "Pobieranie \(index + 1)/\(ids.count)" }
+            let failure = await refreshStockPrice(id: id, in: contextID)
+            if firstFailure == nil { firstFailure = failure }
         }
+        return firstFailure
     }
 
-    func refreshStockPrice(id: String) async {
-        guard let instrument = document.allStockInstruments.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func refreshStockPrice(id: String, in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        guard let instrument = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }) else {
+            return nil
+        }
         let revision = stockPriceRevisions[id, default: 0]
         let lookup = (instrument.quoteSymbol ?? instrument.symbol)
             .trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        stockPriceErrors.removeValue(forKey: id)
+        if contextID == activeContextID { stockPriceErrors.removeValue(forKey: id) }
+        func report(_ message: String) -> String {
+            if contextID == activeContextID { stockPriceErrors[id] = message }
+            return message
+        }
         do {
             let quote = try await stockMarketPriceClient.fetchQuote(symbol: lookup)
             let fx: StockFXQuote?
@@ -111,19 +160,17 @@ extension BudgetStore {
                 fx = try await stockFXRateClient.fetchRate(currency: quote.currency, on: quote.marketTime)
             }
             guard stockPriceRevisions[id, default: 0] == revision,
-                  let current = document.allStockInstruments.first(where: { $0.id == id }),
+                  let current = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }),
                   (current.quoteSymbol ?? current.symbol).trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(lookup) == .orderedSame else { return }
+                    .caseInsensitiveCompare(lookup) == .orderedSame else { return nil }
             if let previous = current.quoteTimestamp,
                let previousDate = ISO8601DateFormatter().date(from: previous),
                current.quoteCurrency != nil, quote.marketTime < previousDate {
-                stockPriceErrors[id] = "Serwis zwrócił starsze notowanie. Zachowano poprzednią cenę."
-                return
+                return report("Serwis zwrócił starsze notowanie. Zachowano poprzednią cenę.")
             }
             guard let priceUnits = quote.priceUnitsPLN(exchangeRate: fx?.plnPerUnit ?? 1),
                   let originalUnits = quote.originalPriceUnits else {
-                stockPriceErrors[id] = "Nie udało się przeliczyć ceny na PLN. Zachowano poprzednią cenę."
-                return
+                return report("Nie udało się przeliczyć ceny na PLN. Zachowano poprzednią cenę.")
             }
             var updated = current
             updated.pricePerShareTenThousandthPLN = priceUnits
@@ -133,24 +180,27 @@ extension BudgetStore {
             updated.quoteTimestamp = ISO8601DateFormatter().string(from: quote.marketTime)
             updated.quoteExchange = quote.exchange
             updated.exchangeRateDate = fx?.effectiveDate
-            guard document.upsertStockInstrument(updated) else { return }
+            guard updateDocument(in: contextID, { $0.upsertStockInstrument(updated) }) else { return nil }
             stockPriceRevisions[id, default: 0] += 1
             save()
-            startDividendRefresh(instrumentID: id, lookup: lookup)
+            startDividendRefresh(instrumentID: id, lookup: lookup, in: contextID)
+            return nil
         } catch {
-            guard stockPriceRevisions[id, default: 0] == revision else { return }
-            stockPriceErrors[id] = "\(error.localizedDescription)"
+            guard stockPriceRevisions[id, default: 0] == revision else { return nil }
+            return report("\(error.localizedDescription)")
         }
     }
 
     /// Dividend history changes rarely, so it is downloaded at most once a day per instrument.
     /// A failure leaves the stored history untouched and never affects the price.
     /// Runs in the background so a slow dividend service never delays prices or price alerts.
-    func startDividendRefresh(instrumentID id: String, lookup: String) {
-        guard dividendRefreshTasks[id] == nil else { return }
-        dividendRefreshTasks[id] = Task { [weak self] in
-            await self?.refreshDividendsIfNeeded(instrumentID: id, lookup: lookup)
-            self?.dividendRefreshTasks.removeValue(forKey: id)
+    func startDividendRefresh(instrumentID id: String, lookup: String, in contextID: String? = nil) {
+        let contextID = contextID ?? activeContextID
+        let key = ContextScopedID(contextID: contextID, id: id)
+        guard dividendRefreshTasks[key] == nil else { return }
+        dividendRefreshTasks[key] = Task { [weak self] in
+            await self?.refreshDividendsIfNeeded(instrumentID: id, lookup: lookup, in: contextID)
+            self?.dividendRefreshTasks.removeValue(forKey: key)
         }
     }
 
@@ -158,32 +208,43 @@ extension BudgetStore {
         for task in Array(dividendRefreshTasks.values) { await task.value }
     }
 
-    func refreshDividendsIfNeeded(instrumentID id: String, lookup: String) async {
-        guard let instrument = document.allStockInstruments.first(where: { $0.id == id }) else { return }
+    /// Returns the download error, if any; dividends have no published error state.
+    @discardableResult
+    func refreshDividendsIfNeeded(instrumentID id: String, lookup: String,
+                                  in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        let key = ContextScopedID(contextID: contextID, id: id)
+        guard let instrument = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }) else {
+            return nil
+        }
         // A stored time in the future (clock moved back) counts as stale.
         if let fetched = instrument.dividends?.fetchedAt,
            instrument.dividends?.isComplete == true,
            let date = ISO8601DateFormatter().date(from: fetched) {
             let age = Date().timeIntervalSince(date)
-            if age >= 0 && age < 24 * 60 * 60 { return }
+            if age >= 0 && age < 24 * 60 * 60 { return nil }
         }
-        if let failed = dividendFailures[id], Date().timeIntervalSince(failed) < 6 * 60 * 60 { return }
-        guard let payments = try? await stockMarketPriceClient.fetchDividends(symbol: lookup) else {
-            dividendFailures[id] = Date()
-            return
+        if let failed = dividendFailures[key], Date().timeIntervalSince(failed) < 6 * 60 * 60 { return nil }
+        let payments: [DividendPayment]
+        do {
+            payments = try await stockMarketPriceClient.fetchDividends(symbol: lookup)
+        } catch {
+            dividendFailures[key] = Date()
+            return error.localizedDescription
         }
-        guard var current = document.allStockInstruments.first(where: { $0.id == id }),
+        guard var current = document(in: contextID)?.allStockInstruments.first(where: { $0.id == id }),
               (current.quoteSymbol ?? current.symbol).trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(lookup) == .orderedSame else { return }
-        dividendFailures.removeValue(forKey: id)
+                .caseInsensitiveCompare(lookup) == .orderedSame else { return nil }
+        dividendFailures.removeValue(forKey: key)
         // An empty answer for a company with stored payments is more likely a degraded response than
         // a real stop; keep the stored payments (a real stop still shows once they age out).
         let kept = payments.isEmpty ? (current.dividends?.payments ?? []) : payments
         current.dividends = DividendHistory(payments: kept,
                                             fetchedAt: ISO8601DateFormatter().string(from: Date()),
                                             isComplete: true)
-        guard document.upsertStockInstrument(current) else { return }
+        guard updateDocument(in: contextID, { $0.upsertStockInstrument(current) }) else { return nil }
         save()
+        return nil
     }
 
     func setCryptoPrice(id: String, priceUnits: Int) -> Bool {
@@ -195,7 +256,7 @@ extension BudgetStore {
                   return true
               }) else { return false }
         cryptoPriceRevisions[id, default: 0] += 1
-        activeCryptoRequests.removeValue(forKey: id)
+        activeCryptoRequests.removeValue(forKey: ContextScopedID(contextID: activeContextID, id: id))
         refreshingCryptoIDs.remove(id)
         cryptoPriceErrors.removeValue(forKey: id)
         save()
@@ -210,35 +271,47 @@ extension BudgetStore {
         await refreshCryptoPrice(id: id)
     }
 
-    func refreshCryptoPrice(id: String) async {
-        guard let asset = document.allCryptoAssets.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func refreshCryptoPrice(id: String, in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        let request = ContextScopedID(contextID: contextID, id: id)
+        guard let asset = document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id }) else { return nil }
         let revision = cryptoPriceRevisions[id, default: 0]
-        guard activeCryptoRequests[id] != revision else { return }
-        activeCryptoRequests[id] = revision
-        refreshingCryptoIDs.insert(id)
-        cryptoPriceErrors.removeValue(forKey: id)
+        guard activeCryptoRequests[request] != revision else { return nil }
+        activeCryptoRequests[request] = revision
+        if contextID == activeContextID {
+            refreshingCryptoIDs.insert(id)
+            cryptoPriceErrors.removeValue(forKey: id)
+        }
         defer {
-            if activeCryptoRequests[id] == revision {
-                activeCryptoRequests.removeValue(forKey: id)
-                refreshingCryptoIDs.remove(id)
+            if activeCryptoRequests[request] == revision {
+                activeCryptoRequests.removeValue(forKey: request)
+                if contextID == activeContextID { refreshingCryptoIDs.remove(id) }
             }
         }
         do {
             let quote = try await cryptoPriceClient.fetchPrice(symbol: asset.symbol)
             guard cryptoPriceRevisions[id, default: 0] == revision,
-                  document.allCryptoAssets.first(where: { $0.id == id })?.symbol == quote.symbol else { return }
-            guard document.updateCryptoAsset(id: id, { saved in
-                saved.pricePerUnitPLNUnits = quote.pricePerUnitPLNUnits
-                saved.quoteSource = .coinbase
-                saved.quoteFetchedAt = quote.fetchedAt
-                return true
-            }) else { return }
+                  document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id })?.symbol == quote.symbol
+            else { return nil }
+            guard updateDocument(in: contextID, { document in
+                document.updateCryptoAsset(id: id, { saved in
+                    saved.pricePerUnitPLNUnits = quote.pricePerUnitPLNUnits
+                    saved.quoteSource = .coinbase
+                    saved.quoteFetchedAt = quote.fetchedAt
+                    return true
+                })
+            }) else { return nil }
             cryptoPriceRevisions[id, default: 0] += 1
             save()
+            return nil
         } catch {
             guard cryptoPriceRevisions[id, default: 0] == revision,
-                  document.allCryptoAssets.first(where: { $0.id == id })?.symbol == asset.symbol else { return }
-            cryptoPriceErrors[id] = "Nie udało się pobrać kursu \(asset.symbol): \(error.localizedDescription). Zachowano zapisany kurs."
+                  document(in: contextID)?.allCryptoAssets.first(where: { $0.id == id })?.symbol == asset.symbol
+            else { return nil }
+            let message = "Nie udało się pobrać kursu \(asset.symbol): \(error.localizedDescription). Zachowano zapisany kurs."
+            if contextID == activeContextID { cryptoPriceErrors[id] = message }
+            return message
         }
     }
 
@@ -261,27 +334,44 @@ extension BudgetStore {
         await refreshSilverPrice()
     }
 
-    func refreshSilverPrice() async {
-        guard document.silver != nil, !isRefreshingSilverPrice else { return }
-        isRefreshingSilverPrice = true
-        silverPriceError = nil
+    @discardableResult
+    func refreshSilverPrice(in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        guard document(in: contextID)?.silver != nil, !silverRefreshContextIDs.contains(contextID) else { return nil }
+        silverRefreshContextIDs.insert(contextID)
+        if contextID == activeContextID {
+            isRefreshingSilverPrice = true
+            silverPriceError = nil
+        }
         let revision = silverPriceRevision
-        defer { isRefreshingSilverPrice = false }
+        defer {
+            silverRefreshContextIDs.remove(contextID)
+            if contextID == activeContextID { isRefreshingSilverPrice = false }
+        }
+        func report(_ message: String) -> String {
+            if contextID == activeContextID { silverPriceError = message }
+            return message
+        }
         do {
             let quote = try await silverPriceClient.fetchLatest()
-            guard silverPriceRevision == revision else { return }
-            if document.silver?.effectiveQuoteSource == .silverSpot,
-               let currentTime = document.silver?.quoteDate,
+            guard silverPriceRevision == revision, let silver = document(in: contextID)?.silver else { return nil }
+            if silver.effectiveQuoteSource == .silverSpot,
+               let currentTime = silver.quoteDate,
                let current = SilverSpotClient.parseTimestamp(currentTime),
                let fetched = SilverSpotClient.parseTimestamp(quote.updatedAt), fetched < current {
-                silverPriceError = "Serwer zwrócił starsze notowanie srebra. Zachowano dotychczasowy kurs."
-                return
+                return report("Serwer zwrócił starsze notowanie srebra. Zachowano dotychczasowy kurs.")
             }
-            document.silver?.applySilverQuote(quote)
+            // Only the requesting context's silver; a context without silver any more gets nothing.
+            guard updateDocument(in: contextID, { document in
+                guard document.silver != nil else { return false }
+                document.silver?.applySilverQuote(quote)
+                return true
+            }) else { return nil }
             silverPriceRevision += 1
             save()
+            return nil
         } catch {
-            silverPriceError = "Nie udało się pobrać ceny srebra: \(error.localizedDescription). Zachowano zapisany kurs."
+            return report("Nie udało się pobrać ceny srebra: \(error.localizedDescription). Zachowano zapisany kurs.")
         }
     }
 }

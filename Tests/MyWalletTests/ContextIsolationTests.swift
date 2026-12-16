@@ -1,0 +1,281 @@
+import Foundation
+import Testing
+@testable import MyWallet
+
+private enum GatedClientError: Error { case unavailable }
+
+/// Holds each request until the test releases it, so the test can switch contexts in between.
+private actor Gate<Value: Sendable> {
+    private var pending: [String: CheckedContinuation<Value, Error>] = [:]
+
+    func wait(_ key: String) async throws -> Value {
+        try await withCheckedThrowingContinuation { pending[key] = $0 }
+    }
+
+    func waitForRequest(_ key: String) async {
+        while pending[key] == nil { await Task.yield() }
+    }
+
+    func succeed(_ key: String, with value: Value) {
+        pending.removeValue(forKey: key)?.resume(returning: value)
+    }
+
+    func fail(_ key: String) {
+        pending.removeValue(forKey: key)?.resume(throwing: GatedClientError.unavailable)
+    }
+}
+
+private struct GatedGoldClient: GoldPriceFetching {
+    let gate = Gate<NBPGoldQuote>()
+    func fetchLatest() async throws -> NBPGoldQuote { try await gate.wait("gold") }
+}
+
+private struct GatedSilverClient: SilverPriceFetching {
+    let gate = Gate<SilverSpotQuote>()
+    func fetchLatest() async throws -> SilverSpotQuote { try await gate.wait("silver") }
+}
+
+private struct GatedCryptoClient: CryptoPriceFetching {
+    let gate = Gate<CryptoPriceQuote>()
+    func fetchPrice(symbol: String) async throws -> CryptoPriceQuote { try await gate.wait(symbol) }
+}
+
+private struct GatedStockClient: StockMarketPriceFetching {
+    let gate = Gate<StockMarketQuote>()
+    let dividends: [DividendPayment]
+    func fetchQuote(symbol: String) async throws -> StockMarketQuote { try await gate.wait(symbol) }
+    func fetchDividends(symbol: String) async throws -> [DividendPayment] { dividends }
+}
+
+private struct GatedFXClient: StockFXRateFetching {
+    let gate = Gate<StockFXQuote>()
+    func fetchRate(currency: StockCurrency, on date: Date) async throws -> StockFXQuote {
+        try await gate.wait(currency.rawValue)
+    }
+}
+
+private struct IsolationFixture {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var url: URL { root.appendingPathComponent("budget.json") }
+    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+
+    func savedFile() throws -> MoneyMapFile { try decodedFile(Data(contentsOf: url)) }
+    func cleanUp() { try? FileManager.default.removeItem(at: root) }
+}
+
+private func same(_ lhs: BudgetDocument?, _ rhs: BudgetDocument) throws -> Bool {
+    guard let lhs else { return false }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return try encoder.encode(lhs) == encoder.encode(rhs)
+}
+
+private func gold(pricePerOunceCents: Int) -> GoldPortfolio {
+    GoldPortfolio(purchases: [], holdings: [], pricePerOunceCents: pricePerOunceCents,
+                  sourceDescription: nil, quoteSource: .spreadsheet, allocationVersion: 1)
+}
+
+/// Adds a context, lets `prepare` fill it, saves, and returns to the personal context.
+@MainActor private func addContext(_ kind: FinanceContextKind, to store: BudgetStore,
+                                   _ prepare: (inout BudgetDocument) -> Void = { _ in }) throws -> String {
+    let id = try #require(store.addContext(name: kind.title, kind: kind))
+    prepare(&store.document)
+    store.save()
+    #expect(!store.hasPendingSave)
+    #expect(store.switchContext(to: FinanceContext.personalID))
+    return id
+}
+
+@Test @MainActor func goldRefreshFinishingAfterSwitchUpdatesOnlyItsOwnContext() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedGoldClient()
+    let store = BudgetStore(fileURL: fixture.url, goldPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.gold = gold(pricePerOunceCents: 1_000_000)
+    store.save()
+    let jdgID = try addContext(.soleProprietorship, to: store) { $0.gold = gold(pricePerOunceCents: 2_000_000) }
+
+    let refresh = Task { await store.refreshGoldPrice() }
+    await client.gate.waitForRequest("gold")
+    #expect(store.isRefreshingGoldPrice)
+    #expect(store.switchContext(to: jdgID))
+    #expect(!store.isRefreshingGoldPrice)
+    await client.gate.succeed("gold", with: NBPGoldQuote(date: "2026-12-03", pricePerGramCents: 47_533))
+    let message = await refresh.value
+
+    #expect(message == nil)
+    #expect(store.activeContextID == jdgID)
+    #expect(store.document.gold?.pricePerOunceCents == 2_000_000)
+    #expect(store.document.gold?.quoteDate == nil)
+    #expect(store.goldPriceError == nil)
+    #expect(!store.isRefreshingGoldPrice)
+    #expect(store.file.personal.gold?.pricePerOunceCents == 1_478_443)
+    #expect(store.file.personal.gold?.quoteDate == "2026-12-03")
+    let saved = try fixture.savedFile()
+    #expect(saved.personal.gold?.pricePerOunceCents == 1_478_443)
+    #expect(saved[document: jdgID]?.gold?.pricePerOunceCents == 2_000_000)
+}
+
+@Test @MainActor func failedGoldRefreshStartedInPersonalShowsNoErrorInJDG() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedGoldClient()
+    let store = BudgetStore(fileURL: fixture.url, goldPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.gold = gold(pricePerOunceCents: 1_000_000)
+    store.save()
+    let jdgID = try addContext(.soleProprietorship, to: store) { $0.gold = gold(pricePerOunceCents: 2_000_000) }
+
+    let refresh = Task { await store.refreshGoldPrice() }
+    await client.gate.waitForRequest("gold")
+    #expect(store.switchContext(to: jdgID))
+    await client.gate.fail("gold")
+    let message = await refresh.value
+
+    // The caller still learns about the failure; the JDG view does not.
+    #expect(message?.contains("Zachowano zapisany kurs") == true)
+    #expect(store.goldPriceError == nil)
+    #expect(!store.isRefreshingGoldPrice)
+    #expect(store.document.gold?.pricePerOunceCents == 2_000_000)
+    #expect(store.file.personal.gold?.pricePerOunceCents == 1_000_000)
+}
+
+@Test @MainActor func goldRefreshForContextThatLostItsGoldWritesNothing() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedGoldClient()
+    let store = BudgetStore(fileURL: fixture.url, goldPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    let jdgID = try addContext(.soleProprietorship, to: store) { $0.gold = gold(pricePerOunceCents: 2_000_000) }
+    #expect(store.switchContext(to: jdgID))
+
+    let refresh = Task { await store.refreshGoldPrice() }
+    await client.gate.waitForRequest("gold")
+    #expect(store.switchContext(to: FinanceContext.personalID))
+    #expect(store.removeContext(id: jdgID))
+    await client.gate.succeed("gold", with: NBPGoldQuote(date: "2026-12-03", pricePerGramCents: 47_533))
+    _ = await refresh.value
+
+    #expect(store.file.personal.gold == nil)
+    #expect(try fixture.savedFile().personal.gold == nil)
+}
+
+@Test @MainActor func silverRefreshFinishingAfterSwitchUpdatesOnlyItsOwnContext() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedSilverClient()
+    let store = BudgetStore(fileURL: fixture.url, silverPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.silver = gold(pricePerOunceCents: 10_000)
+    store.save()
+    let companyID = try addContext(.limitedCompany, to: store) { $0.silver = gold(pricePerOunceCents: 20_000) }
+
+    let refresh = Task { await store.refreshSilverPrice() }
+    await client.gate.waitForRequest("silver")
+    #expect(store.switchContext(to: companyID))
+    await client.gate.succeed("silver", with: SilverSpotQuote(updatedAt: "2026-12-03T17:23:12Z",
+                                                              exchangeRateDate: "2026-12-03",
+                                                              pricePerOunceCents: 15_000))
+    #expect(await refresh.value == nil)
+
+    #expect(store.document.silver?.pricePerOunceCents == 20_000)
+    #expect(store.silverPriceError == nil)
+    #expect(store.file.personal.silver?.pricePerOunceCents == 15_000)
+}
+
+@Test @MainActor func cryptoRefreshForAssetRemovedByContextSwitchWritesNothing() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedCryptoClient()
+    let store = BudgetStore(fileURL: fixture.url, cryptoPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    #expect(store.upsertCryptoAsset(CryptoAsset(id: "btc", symbol: "BTC", name: "Bitcoin", trades: [],
+                                                holdings: [], pricePerUnitPLNUnits: 1)))
+    let companyID = try addContext(.limitedCompany, to: store)
+    let companyBefore = try #require(store.file[document: companyID])
+
+    let refresh = Task { await store.refreshCryptoPrice(id: "btc") }
+    await client.gate.waitForRequest("BTC")
+    #expect(store.refreshingCryptoIDs.contains("btc"))
+    #expect(store.switchContext(to: companyID))
+    #expect(store.refreshingCryptoIDs.isEmpty)
+    await client.gate.succeed("BTC", with: CryptoPriceQuote(symbol: "BTC", pricePerUnitPLNUnits: 20_000,
+                                                            fetchedAt: "2026-12-03T20:00:00Z"))
+    #expect(await refresh.value == nil)
+
+    #expect(try same(store.document, companyBefore))
+    #expect(store.refreshingCryptoIDs.isEmpty)
+    #expect(store.cryptoPriceErrors.isEmpty)
+    #expect(store.file.personal.allCryptoAssets.first?.pricePerUnitPLNUnits == 20_000)
+    #expect(store.file.personal.allCryptoAssets.first?.quoteSource == .coinbase)
+    let saved = try fixture.savedFile()
+    #expect(saved.personal.allCryptoAssets.first?.pricePerUnitPLNUnits == 20_000)
+    #expect(try same(saved[document: companyID], companyBefore))
+}
+
+@Test @MainActor func stockRefreshAfterSwitchKeepsCompanyCatalogUntouched() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedStockClient(dividends: [DividendPayment(date: "2026-08-04", amountTenThousandths: 61_400)])
+    let store = BudgetStore(fileURL: fixture.url, stockMarketPriceClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    let apple = StockInstrument(id: "apple", symbol: "AAPL", name: "Apple", pricePerShareTenThousandthPLN: 0)
+    #expect(store.upsertStockInstrument(apple))
+    // The company holds the same instrument under the same id.
+    let companyID = try addContext(.limitedCompany, to: store) { _ = $0.upsertStockInstrument(
+        StockInstrument(id: "apple", symbol: "AAPL", name: "Apple", pricePerShareTenThousandthPLN: 1_000_000)) }
+    let companyBefore = try #require(store.file[document: companyID])
+
+    let refresh = Task { await store.refreshStockPrices() }
+    await client.gate.waitForRequest("AAPL")
+    #expect(store.isRefreshingStockPrices)
+    #expect(store.stockPriceProgress != nil)
+    #expect(store.switchContext(to: companyID))
+    #expect(!store.isRefreshingStockPrices)
+    await client.gate.succeed("AAPL", with: StockMarketQuote(symbol: "AAPL", currency: .pln, price: 200,
+                                                             marketTime: Date().addingTimeInterval(-60),
+                                                             exchange: "WSE"))
+    #expect(await refresh.value == nil)
+    await store.waitForDividendRefreshes()
+
+    #expect(try same(store.document, companyBefore))
+    #expect(!store.isRefreshingStockPrices)
+    #expect(store.stockPriceProgress == nil)
+    #expect(store.stockPriceErrors.isEmpty)
+    let personal = try #require(store.file.personal.allStockInstruments.first)
+    #expect(personal.pricePerShareTenThousandthPLN == 2_000_000)
+    #expect(personal.dividends?.payments.count == 1)
+    let saved = try fixture.savedFile()
+    #expect(saved.personal.allStockInstruments.first?.dividends?.payments.count == 1)
+    #expect(try same(saved[document: companyID], companyBefore))
+}
+
+@Test @MainActor func investmentIncomeRateAfterSwitchLandsInItsOwnContext() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedFXClient()
+    let store = BudgetStore(fileURL: fixture.url, stockFXRateClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.investmentIncomeEntries = [
+        InvestmentIncome(id: "div", date: "2026-03-02", kind: .dividend, name: "AAPL", currency: .usd,
+                         amountCents: 1_000, account: .brokerage)
+    ]
+    store.save()
+    let jdgID = try addContext(.soleProprietorship, to: store)
+    let jdgBefore = try #require(store.file[document: jdgID])
+
+    let refresh = Task { await store.refreshInvestmentIncomeRate(id: "div") }
+    await client.gate.waitForRequest(StockCurrency.usd.rawValue)
+    #expect(store.refreshingInvestmentIncomeRateIDs.contains("div"))
+    #expect(store.switchContext(to: jdgID))
+    #expect(store.refreshingInvestmentIncomeRateIDs.isEmpty)
+    await client.gate.succeed(StockCurrency.usd.rawValue,
+                              with: StockFXQuote(currency: .usd, effectiveDate: "2026-02-27", plnPerUnit: 4))
+    #expect(await refresh.value == nil)
+
+    #expect(try same(store.document, jdgBefore))
+    #expect(store.investmentIncomeRateErrors.isEmpty)
+    #expect(store.refreshingInvestmentIncomeRateIDs.isEmpty)
+    #expect(store.file.personal.allInvestmentIncome.first?.amountPLNCents == 4_000)
+}
