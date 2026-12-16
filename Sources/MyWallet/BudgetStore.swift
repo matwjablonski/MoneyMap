@@ -47,8 +47,10 @@ final class BudgetStore: ObservableObject {
         didSet {
             documentRevision &+= 1
             // A rollback or reload can drop the active context; never point at a missing one.
+            // Remember the fallback too, so this Mac never keeps an id the file does not have.
             if file.context(id: activeContextID) == nil {
                 activeContextID = FinanceContext.personalID
+                preferences.set(FinanceContext.personalID, forKey: Self.activeContextKey)
             }
         }
     }

@@ -45,14 +45,21 @@ extension BudgetStore {
         return !hasPendingSave
     }
 
-    /// Removes a context other than the personal one; removing the active one switches to personal.
+    /// Removes a context other than the personal one; once saved, removing the active one switches to personal.
     @discardableResult
     func removeContext(id: String) -> Bool {
         guard canChangeContexts, id != FinanceContext.personalID, file.context(id: id) != nil else { return false }
-        if id == activeContextID { activate(FinanceContext.personalID) }
+        let wasActive = id == activeContextID
         guard changeContexts({ $0.removeContext(id: id) }) else { return false }
         save()
-        return !hasPendingSave
+        guard !hasPendingSave, file.context(id: id) == nil else {
+            // The failed save rolled the whole file back; the user stays in the restored context.
+            if wasActive { applyActiveContext(id) }
+            return false
+        }
+        // Removing the file's active context already fell back to personal; finish the switch.
+        if wasActive { activate(FinanceContext.personalID) }
+        return true
     }
 
     private func activate(_ id: String) {

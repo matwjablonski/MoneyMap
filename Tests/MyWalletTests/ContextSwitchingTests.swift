@@ -206,3 +206,58 @@ private struct SwitchingFixture {
     #expect(store.activeContextID == jdgID)
     #expect(store.file.personal.reserve["2026-12"] == 7)
 }
+
+@Test @MainActor func failedRemoteSaveForgetsTheAddedContext() async throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let cloud = fixture.root.appendingPathComponent("cloud", isDirectory: true)
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    let remote = cloud.appendingPathComponent("budget.json")
+    try FileManager.default.copyItem(at: fixture.url, to: remote)
+    let store = BudgetStore(scopedFolder: ScopedBudgetFolder(url: cloud),
+                            localBackupDirectory: fixture.root.appendingPathComponent("backups"),
+                            localBudgetURL: fixture.url, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    await store.waitForSelectedBudgetLoad()
+    #expect(!store.isLoadBlocked)
+    var changed = try decodedFile(Data(contentsOf: remote))
+    changed.personal.reserve["2026-12"] = 7
+    try JSONEncoder().encode(changed).write(to: remote)
+
+    let id = try #require(store.addContext(name: "Spółka", kind: .limitedCompany))
+    await store.waitForRemoteSaves()
+
+    #expect(store.hasPendingSave)
+    #expect(store.file.context(id: id) == nil)
+    #expect(store.activeContextID == FinanceContext.personalID)
+    let remembered = fixture.defaults.string(forKey: activeContextKey)
+    #expect(remembered == nil || remembered == FinanceContext.personalID)
+}
+
+@Test @MainActor func failedRemovalKeepsTheContextAndTheUserInIt() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let companyID = try #require(store.addContext(name: "Spółka", kind: .limitedCompany))
+    try fixture.changeFileBehindStore()
+
+    #expect(!store.removeContext(id: companyID))
+
+    #expect(store.hasPendingSave)
+    #expect(store.file.context(id: companyID) != nil)
+    #expect(store.activeContextID == companyID)
+    #expect(fixture.defaults.string(forKey: activeContextKey) == companyID)
+}
+
+@Test @MainActor func failedRenameKeepsTheOldName() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let jdgID = try #require(store.addContext(name: "JDG", kind: .soleProprietorship))
+    try fixture.changeFileBehindStore()
+
+    #expect(!store.renameContext(id: jdgID, to: "Firma"))
+
+    #expect(store.hasPendingSave)
+    #expect(store.activeContext.name == "JDG")
+}
