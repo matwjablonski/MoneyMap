@@ -395,4 +395,55 @@ extension BudgetStore {
             return report("Nie udało się pobrać ceny srebra: \(error.localizedDescription). Zachowano zapisany kurs.")
         }
     }
+    /// Downloads today's NBP rate for every foreign currency held in the context. A rate whose stored
+    /// value changed during the download (for example a manual rate) is left as it is.
+    /// Returns the failures in one message (published while the context is active),
+    /// `discardedQuoteMessage` when a download of this context was already running or a rate was left
+    /// as it is, and nil when every rate was stored or there was nothing to download.
+    @discardableResult
+    func refreshCashQuotes(in contextID: String? = nil) async -> String? {
+        let contextID = contextID ?? activeContextID
+        guard let currencies = document(in: contextID)?.cashCurrenciesToRefresh,
+              !currencies.isEmpty else { return nil }
+        guard !cashRefreshContextIDs.contains(contextID) else { return Self.discardedQuoteMessage }
+        cashRefreshContextIDs.insert(contextID)
+        if contextID == activeContextID {
+            isRefreshingCashQuotes = true
+            cashQuoteError = nil
+        }
+        defer {
+            cashRefreshContextIDs.remove(contextID)
+            if contextID == activeContextID { isRefreshingCashQuotes = false }
+        }
+        var failures: [String] = []
+        var discarded = false
+        for currency in currencies {
+            let original = document(in: contextID)?.cashQuote(for: currency)
+            do {
+                let quote = try await stockFXRateClient.fetchRate(currency: currency.stockCurrency, on: Date())
+                guard quote.currency == currency.stockCurrency, let units = CashRate.units(from: quote) else {
+                    throw StockFXError.invalidResponse
+                }
+                let fresh = CashQuote(currency: currency, rateTenThousandthsPLN: units,
+                                      effectiveDate: quote.effectiveDate, source: .nbp)
+                guard fresh.isValid else { throw StockFXError.invalidResponse }
+                // Only the requesting context, and only if its rate is still the one seen at the start.
+                guard document(in: contextID)?.cashQuote(for: currency) == original,
+                      updateDocument(in: contextID, { $0.setCashQuote(fresh) }) else {
+                    discarded = true
+                    continue
+                }
+                save()
+            } catch {
+                failures.append("\(currency.rawValue): \(error.localizedDescription)")
+            }
+        }
+        if !failures.isEmpty {
+            let message = "Nie udało się pobrać części kursów. \(failures.joined(separator: " "))"
+            if contextID == activeContextID { cashQuoteError = message }
+            return message
+        }
+        return discarded ? Self.discardedQuoteMessage : nil
+    }
 }
+

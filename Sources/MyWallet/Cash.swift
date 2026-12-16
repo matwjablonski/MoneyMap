@@ -212,6 +212,11 @@ extension BudgetDocument {
     var allCashPositions: [CashPosition] { cashPositions ?? [] }
     var allCashQuotes: [CashQuote] { cashQuotes ?? [] }
 
+    /// Foreign currencies held in this document, in a stable order; PLN needs no rate.
+    var cashCurrenciesToRefresh: [CashCurrency] {
+        Array(Set(allCashPositions.map(\.currency))).filter { $0 != .pln }.sorted { $0.rawValue < $1.rawValue }
+    }
+
     func cashQuote(for currency: CashCurrency) -> CashQuote? {
         cashQuotes?.first(where: { $0.currency == currency })
     }

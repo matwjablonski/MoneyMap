@@ -400,6 +400,7 @@ private func gold(pricePerOunceCents: Int) -> GoldPortfolio {
     #expect(store.activeContextID == id)
     store.goldPriceError = "błąd złota"
     store.silverPriceError = "błąd srebra"
+    store.cashQuoteError = "błąd kursów"
     store.cryptoPriceErrors = ["btc": "błąd"]
     store.stockPriceErrors = ["apple": "błąd"]
     store.investmentIncomeRateErrors = ["div": "błąd"]
@@ -410,8 +411,97 @@ private func gold(pricePerOunceCents: Int) -> GoldPortfolio {
     #expect(store.activeContextID == FinanceContext.personalID)
     #expect(store.goldPriceError == nil)
     #expect(store.silverPriceError == nil)
+    #expect(store.cashQuoteError == nil)
     #expect(store.cryptoPriceErrors.isEmpty)
     #expect(store.stockPriceErrors.isEmpty)
     #expect(store.investmentIncomeRateErrors.isEmpty)
     #expect(store.stockPriceProgress == nil)
+}
+
+private func euroCash(id: String = "cash-eur") -> CashPosition {
+    CashPosition(id: id, currency: .eur, location: "Sejf", purchases: [
+        CashPurchase(id: "purchase-1", date: "2026-04-26", amountCents: 10_000,
+                     purchaseRateTenThousandthsPLN: 43_000, costPLNCents: 43_000)
+    ])
+}
+
+@Test @MainActor func cashRateRefreshFinishingAfterSwitchUpdatesOnlyItsOwnContext() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedFXClient()
+    let store = BudgetStore(fileURL: fixture.url, stockFXRateClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.cashPositions = [euroCash()]
+    store.save()
+    let manual = CashQuote(currency: .eur, rateTenThousandthsPLN: 50_000, effectiveDate: "2026-11-02", source: .manual)
+    let jdgID = try addContext(.soleProprietorship, to: store) {
+        $0.cashPositions = [euroCash()]
+        _ = $0.setCashQuote(manual)
+    }
+
+    let refresh = Task { await store.refreshCashQuotes() }
+    await client.gate.waitForRequest(StockCurrency.eur.rawValue)
+    #expect(store.isRefreshingCashQuotes)
+    #expect(store.switchContext(to: jdgID))
+    #expect(!store.isRefreshingCashQuotes)
+    await client.gate.succeed(StockCurrency.eur.rawValue,
+                              with: StockFXQuote(currency: .eur, effectiveDate: "2026-12-01", plnPerUnit: 4.25))
+    #expect(await refresh.value == nil)
+
+    #expect(store.activeContextID == jdgID)
+    #expect(store.document.cashQuote(for: .eur) == manual)
+    #expect(store.cashQuoteError == nil)
+    #expect(!store.isRefreshingCashQuotes)
+    let personalQuote = store.file.personal.cashQuote(for: .eur)
+    #expect(personalQuote?.source == .nbp)
+    #expect(personalQuote?.rateTenThousandthsPLN == 42_500)
+    #expect(personalQuote?.effectiveDate == "2026-12-01")
+    let saved = try fixture.savedFile()
+    #expect(saved.personal.cashQuote(for: .eur)?.rateTenThousandthsPLN == 42_500)
+    #expect(saved[document: jdgID]?.cashQuote(for: .eur) == manual)
+}
+
+@Test @MainActor func failedCashRateRefreshStartedInPersonalShowsNoErrorInJDG() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedFXClient()
+    let store = BudgetStore(fileURL: fixture.url, stockFXRateClient: client, preferences: fixture.defaults)
+    store.monthProvider = { "2026-12" }
+    store.document.cashPositions = [euroCash()]
+    store.save()
+    let jdgID = try addContext(.soleProprietorship, to: store) { $0.cashPositions = [euroCash()] }
+
+    let refresh = Task { await store.refreshCashQuotes() }
+    await client.gate.waitForRequest(StockCurrency.eur.rawValue)
+    #expect(store.switchContext(to: jdgID))
+    await client.gate.fail(StockCurrency.eur.rawValue)
+    let message = await refresh.value
+
+    #expect(message != nil)
+    #expect(store.cashQuoteError == nil)
+    #expect(!store.isRefreshingCashQuotes)
+    #expect(store.document.cashQuote(for: .eur) == nil)
+    #expect(store.file.personal.cashQuote(for: .eur) == nil)
+}
+
+@Test @MainActor func cashRateRefreshOvertakenByManualRateKeepsTheManualRate() async throws {
+    let fixture = IsolationFixture()
+    defer { fixture.cleanUp() }
+    let client = GatedFXClient()
+    let store = BudgetStore(fileURL: fixture.url, stockFXRateClient: client, preferences: fixture.defaults)
+    store.document.cashPositions = [euroCash()]
+    store.save()
+
+    let refresh = Task { await store.refreshCashQuotes() }
+    await client.gate.waitForRequest(StockCurrency.eur.rawValue)
+    let manual = CashQuote(currency: .eur, rateTenThousandthsPLN: 50_000, effectiveDate: "2026-11-02", source: .manual)
+    let setManually = store.document.setCashQuote(manual)
+    #expect(setManually)
+    store.save()
+    await client.gate.succeed(StockCurrency.eur.rawValue,
+                              with: StockFXQuote(currency: .eur, effectiveDate: "2026-12-01", plnPerUnit: 4.25))
+
+    #expect(await refresh.value == BudgetStore.discardedQuoteMessage)
+    #expect(store.document.cashQuote(for: .eur) == manual)
+    #expect(store.cashQuoteError == nil)
 }

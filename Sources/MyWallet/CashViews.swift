@@ -39,19 +39,16 @@ struct CashWorkspaceView: View {
     @State private var positionPendingDeletion: CashPosition?
     @State private var purchasePendingDeletion: CashPurchaseEdit?
     @State private var withdrawalPendingDeletion: CashWithdrawalEdit?
-    @State private var isRefreshing = false
     @State private var error: String?
 
-    private let fxClient = NBPStockFXClient()
     private var positions: [CashPosition] {
         store.document.allCashPositions.sorted {
             if $0.currency != $1.currency { return $0.currency.rawValue < $1.currency.rawValue }
             return $0.location.localizedStandardCompare($1.location) == .orderedAscending
         }
     }
-    private var currenciesToRefresh: [CashCurrency] {
-        Array(Set(positions.map(\.currency))).filter { $0 != .pln }.sorted { $0.rawValue < $1.rawValue }
-    }
+    /// A message for the alert: an error of this view or the active context's rate download error.
+    private var alertMessage: String? { error ?? store.cashQuoteError }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -63,9 +60,12 @@ struct CashWorkspaceView: View {
                 }
                 Spacer()
                 Button {
-                    Task { await refreshQuotes() }
-                } label: { Label(isRefreshing ? "Pobieranie…" : "Pobierz kursy NBP", systemImage: "arrow.clockwise") }
-                    .disabled(isRefreshing || currenciesToRefresh.isEmpty)
+                    Task { await store.refreshCashQuotes() }
+                } label: {
+                    Label(store.isRefreshingCashQuotes ? "Pobieranie…" : "Pobierz kursy NBP",
+                          systemImage: "arrow.clockwise")
+                }
+                .disabled(store.isRefreshingCashQuotes || store.document.cashCurrenciesToRefresh.isEmpty)
                 Button {
                     editedPosition = CashPosition(id: UUID().uuidString, currency: .pln,
                         location: "", purchases: [])
@@ -154,9 +154,11 @@ struct CashWorkspaceView: View {
             }
             Button("Anuluj", role: .cancel) { withdrawalPendingDeletion = nil }
         } message: { Text("Kwota wypłaty wróci do stanu posiadanej gotówki.") }
-        .alert("Gotówka", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK") { error = nil }
-        } message: { Text(error ?? "") }
+        .alert("Gotówka", isPresented: Binding(get: { alertMessage != nil },
+                                               set: { if !$0 { dismissAlert() } })) {
+            Button("OK") { dismissAlert() }
+        } message: { Text(alertMessage ?? "") }
+        .onChange(of: store.activeContextID) { error = nil }
     }
 
     private func positionCard(_ position: CashPosition) -> some View {
@@ -279,24 +281,9 @@ struct CashWorkspaceView: View {
             .padding(12).background(.quaternary.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    @MainActor private func refreshQuotes() async {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-        var failures: [String] = []
-        for currency in currenciesToRefresh {
-            do {
-                let quote = try await fxClient.fetchRate(currency: currency.stockCurrency, on: Date())
-                guard let units = CashRate.units(from: quote),
-                      store.document.setCashQuote(CashQuote(currency: currency,
-                        rateTenThousandthsPLN: units, effectiveDate: quote.effectiveDate,
-                        source: .nbp)) else { throw StockFXError.invalidResponse }
-                store.save()
-            } catch {
-                failures.append("\(currency.rawValue): \(error.localizedDescription)")
-            }
-        }
-        if !failures.isEmpty { self.error = "Nie udało się pobrać części kursów. \(failures.joined(separator: " "))" }
+    private func dismissAlert() {
+        error = nil
+        store.cashQuoteError = nil
     }
 }
 

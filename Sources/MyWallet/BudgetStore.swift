@@ -78,6 +78,8 @@ final class BudgetStore: ObservableObject {
     @Published var goldPriceError: String?
     @Published var isRefreshingSilverPrice = false
     @Published var silverPriceError: String?
+    @Published var isRefreshingCashQuotes = false
+    @Published var cashQuoteError: String?
     @Published var refreshingCryptoIDs: Set<String> = []
     @Published var cryptoPriceErrors: [String: String] = [:]
     @Published var isRefreshingStockPrices = false
@@ -138,6 +140,7 @@ final class BudgetStore: ObservableObject {
     var goldRefreshContextIDs: Set<String> = []
     var silverRefreshContextIDs: Set<String> = []
     var stockRefreshContextIDs: Set<String> = []
+    var cashRefreshContextIDs: Set<String> = []
     var investmentIncomeRateRequests: Set<ContextScopedID> = []
     var attemptedAutomaticGoldPrice = false
     var attemptedAutomaticSilverPrice = false

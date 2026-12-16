@@ -18,6 +18,7 @@ extension BudgetStore {
         isRefreshingGoldPrice = goldRefreshContextIDs.contains(id)
         isRefreshingSilverPrice = silverRefreshContextIDs.contains(id)
         isRefreshingStockPrices = stockRefreshContextIDs.contains(id)
+        isRefreshingCashQuotes = cashRefreshContextIDs.contains(id)
         refreshingCryptoIDs = Set(activeCryptoRequests.keys.filter { $0.contextID == id }.map(\.id))
         refreshingInvestmentIncomeRateIDs = Set(investmentIncomeRateRequests.filter { $0.contextID == id }.map(\.id))
     }
@@ -93,6 +94,7 @@ extension BudgetStore {
     func resetContextTransientState() {
         goldPriceError = nil
         silverPriceError = nil
+        cashQuoteError = nil
         cryptoPriceErrors = [:]
         stockPriceErrors = [:]
         stockPriceProgress = nil
