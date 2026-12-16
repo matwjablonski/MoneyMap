@@ -95,46 +95,67 @@ extension BudgetStore {
         save()
     }
 
-    /// One cycle: refresh prices of watched assets, then alert on new crossings.
+    /// One cycle over the watches of every context, not only the active one: refresh prices of watched
+    /// assets, then alert on new crossings. Prices and alert state are written only into the watch's own context.
     @discardableResult
     func checkPriceWatches() async -> PriceWatchCheckOutcome {
-        // Never touch the document while it is loading, blocked or has an unsaved conflict:
+        // Never touch the file while it is loading, blocked or has an unsaved conflict:
         // a background save would raise errors or roll the alert state back.
         guard !isLoading, !isLoadBlocked, !hasPendingSave else { return .busy }
         guard !isCheckingPriceWatches else { return .busy }
-        guard !document.allPriceWatches.isEmpty else { return .completed }
+        guard file.contexts.contains(where: { !$0.document.allPriceWatches.isEmpty }) else { return .completed }
         isCheckingPriceWatches = true
         defer { isCheckingPriceWatches = false }
-        var refreshed: Set<String> = []
+        let contextIDs = file.contexts.map(\.id)
+        var refreshed: Set<ContextScopedID> = []
+        var failed = false
         var changed = false
-        for watch in document.allPriceWatches {
-            guard document.watchedAsset(for: watch) != nil else {
-                // Sold or removed: stop polling and re-arm, so buying it again can alert.
-                priceWatchErrors[watch.id] = "Aktywo nie jest już w portfelu."
-                if var current = document.allPriceWatches.first(where: { $0.id == watch.id }),
-                   current.averageAlertActive != false || current.thresholdAlertActive != false {
-                    current.averageAlertActive = false
-                    current.thresholdAlertActive = false
-                    document.replacePriceWatch(current)
-                    changed = true
+        for contextID in contextIDs {
+            for watch in document(in: contextID)?.allPriceWatches ?? [] {
+                // The context may have been removed while an earlier refresh was running.
+                guard let document = document(in: contextID) else { break }
+                guard document.watchedAsset(for: watch) != nil else {
+                    // Sold or removed: stop polling and re-arm, so buying it again can alert.
+                    priceWatchErrors[watch.id] = "Aktywo nie jest już w portfelu."
+                    failed = true
+                    if updateDocument(in: contextID, { document in
+                        guard var current = document.allPriceWatches.first(where: { $0.id == watch.id }),
+                              current.averageAlertActive != false || current.thresholdAlertActive != false
+                        else { return false }
+                        current.averageAlertActive = false
+                        current.thresholdAlertActive = false
+                        document.replacePriceWatch(current)
+                        return true
+                    }) { changed = true }
+                    continue
                 }
-                continue
+                switch await refreshPrice(for: watch, in: contextID) {
+                case .current: refreshed.insert(ContextScopedID(contextID: contextID, id: watch.id))
+                case .failed: failed = true
+                case .skipped: break
+                }
             }
-            if await refreshPrice(for: watch) { refreshed.insert(watch.id) }
         }
-        var alerts: [PriceAlert] = []
-        for watch in document.allPriceWatches where refreshed.contains(watch.id) {
-            guard let asset = document.watchedAsset(for: watch), let price = asset.priceTicks else {
-                priceWatchErrors[watch.id] = "Brak aktualnej ceny. Sprawdź kurs aktywa."
-                continue
-            }
-            priceWatchErrors.removeValue(forKey: watch.id)
-            var updated = watch
-            alerts += updated.evaluate(assetName: asset.name, priceTicks: price,
-                                       averageTicks: asset.averageTicks, now: priceWatchClock())
-            if updated != watch {
-                document.replacePriceWatch(updated)
-                changed = true
+        let namesContexts = file.contexts.count > 1
+        var alerts: [(alert: PriceAlert, contextName: String?)] = []
+        for contextID in contextIDs {
+            guard let document = document(in: contextID) else { continue }
+            let contextName = namesContexts ? file.context(id: contextID)?.name : nil
+            for watch in document.allPriceWatches
+            where refreshed.contains(ContextScopedID(contextID: contextID, id: watch.id)) {
+                guard let asset = document.watchedAsset(for: watch), let price = asset.priceTicks else {
+                    priceWatchErrors[watch.id] = "Brak aktualnej ceny. Sprawdź kurs aktywa."
+                    continue
+                }
+                priceWatchErrors.removeValue(forKey: watch.id)
+                var updated = watch
+                alerts += updated.evaluate(assetName: asset.name, priceTicks: price,
+                                           averageTicks: asset.averageTicks, now: priceWatchClock())
+                    .map { ($0, contextName) }
+                if updated != watch, updateDocument(in: contextID, { document in
+                    document.replacePriceWatch(updated)
+                    return true
+                }) { changed = true }
             }
         }
         if changed { save() }
@@ -143,47 +164,39 @@ extension BudgetStore {
         // Deliver only alerts that survived the save; a rolled-back one would repeat every cycle.
         // With an iCloud folder the write is asynchronous, so wait for it before checking.
         await waitForRemoteSaves()
-        let persisted = Set(document.allPriceWatches.flatMap(\.history).map(\.id))
-        for alert in alerts where persisted.contains(alert.id) {
-            await priceAlertNotifier.deliver(title: PriceAlertText.title(for: alert),
+        let persisted = Set(file.contexts.flatMap(\.document.allPriceWatches).flatMap(\.history).map(\.id))
+        for (alert, contextName) in alerts where persisted.contains(alert.id) {
+            await priceAlertNotifier.deliver(title: PriceAlertText.title(for: alert, contextName: contextName),
                                              body: PriceAlertText.body(for: alert), id: alert.id)
         }
-        return refreshed.isEmpty && !document.allPriceWatches.isEmpty ? .allFailed : .completed
+        // A refresh discarded this cycle (already running, data changed) is neither a success nor a failure.
+        return refreshed.isEmpty && failed ? .allFailed : .completed
     }
 
-    /// Returns true when the price used for evaluation is current (or deliberately manual).
-    private func refreshPrice(for watch: PriceWatch) async -> Bool {
+    private enum WatchPriceRefresh { case current, skipped, failed }
+
+    /// `.current` when the price used for evaluation is fresh (or deliberately manual); the refresh
+    /// runs in the watch's own context and its returned message decides the result.
+    private func refreshPrice(for watch: PriceWatch, in contextID: String) async -> WatchPriceRefresh {
+        guard let document = document(in: contextID) else { return .skipped }
+        let error: String?
         switch watch.kind {
         case .stock:
-            await refreshStockPrice(id: watch.assetID)
-            return report(stockPriceErrors[watch.assetID], for: watch)
+            error = await refreshStockPrice(id: watch.assetID, in: contextID)
         case .crypto:
-            guard let asset = document.allCryptoAssets.first(where: { $0.id == watch.assetID }) else { return false }
-            if asset.quoteSource == .coinbase || asset.pricePerUnitPLNUnits == 0 {
-                await refreshCryptoPrice(id: watch.assetID)
-                return report(cryptoPriceErrors[watch.assetID], for: watch)
-            }
-            return report(nil, for: watch)
+            guard let asset = document.allCryptoAssets.first(where: { $0.id == watch.assetID }) else { return .skipped }
+            guard asset.quoteSource == .coinbase || asset.pricePerUnitPLNUnits == 0 else { return .current }
+            error = await refreshCryptoPrice(id: watch.assetID, in: contextID)
         case .gold:
-            if document.gold?.effectiveQuoteSource != .manual {
-                await refreshGoldPrice()
-                return report(goldPriceError, for: watch)
-            }
-            return report(nil, for: watch)
+            guard document.gold?.effectiveQuoteSource != .manual else { return .current }
+            error = await refreshGoldPrice(in: contextID)
         case .silver:
-            if document.silver?.effectiveQuoteSource != .manual {
-                await refreshSilverPrice()
-                return report(silverPriceError, for: watch)
-            }
-            return report(nil, for: watch)
+            guard document.silver?.effectiveQuoteSource != .manual else { return .current }
+            error = await refreshSilverPrice(in: contextID)
         }
-    }
-
-    private func report(_ error: String?, for watch: PriceWatch) -> Bool {
-        if let error {
-            priceWatchErrors[watch.id] = error
-            return false
-        }
-        return true
+        guard let error else { return .current }
+        guard error != Self.discardedQuoteMessage else { return .skipped }
+        priceWatchErrors[watch.id] = error
+        return .failed
     }
 }

@@ -26,14 +26,15 @@ private final class ScriptedCryptoClient: CryptoPriceFetching, @unchecked Sendab
 }
 
 /// One BTC bought for 50 000 zł: average price 500 000 000 ticks.
-@MainActor private func makeStore(client: ScriptedCryptoClient, notifier: RecordingNotifier,
+@MainActor private func makeStore(client: any CryptoPriceFetching, notifier: RecordingNotifier,
                                   source: CryptoQuoteSource = .coinbase,
                                   watch: PriceWatch = PriceWatch(id: "w", kind: .crypto, assetID: "btc",
                                                                  alertBelowAverage: true, thresholdTicks: nil))
     -> (BudgetStore, URL) {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = BudgetStore(fileURL: directory.appendingPathComponent("budget.json"),
-                            cryptoPriceClient: client, priceAlertNotifier: notifier)
+                            cryptoPriceClient: client, priceAlertNotifier: notifier,
+                            preferences: UserDefaults(suiteName: UUID().uuidString)!)
     let created = store.upsertCryptoAsset(CryptoAsset(id: "btc", symbol: "BTC", name: "Bitcoin",
         trades: [CryptoTrade(id: "c1", date: "2026-01-01", kind: .buy, quantityUnits: 100_000_000,
                              amountCents: 5_000_000)],
@@ -41,6 +42,30 @@ private final class ScriptedCryptoClient: CryptoPriceFetching, @unchecked Sendab
     #expect(created)
     #expect(store.savePriceWatch(watch))
     return (store, directory)
+}
+
+/// Holds a crypto request until the test releases it, so a refresh can be kept running.
+private actor CryptoHold {
+    private var held: CheckedContinuation<Int, Never>?
+    func wait() async -> Int { await withCheckedContinuation { held = $0 } }
+    func waitUntilHeld() async { while held == nil { await Task.yield() } }
+    func release(_ units: Int) {
+        held?.resume(returning: units)
+        held = nil
+    }
+}
+
+private struct HeldCryptoClient: CryptoPriceFetching {
+    let hold = CryptoHold()
+    func fetchPrice(symbol: String) async throws -> CryptoPriceQuote {
+        CryptoPriceQuote(symbol: symbol, pricePerUnitPLNUnits: await hold.wait(), fetchedAt: "2026-12-03T20:00:00Z")
+    }
+}
+
+private func encoded(_ document: BudgetDocument?) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return try encoder.encode(try #require(document))
 }
 
 private func btc(_ plnPrice: Int) -> Result<Int, CryptoPriceError> { .success(plnPrice * 100_000_000) }
@@ -226,4 +251,84 @@ private func btc(_ plnPrice: Int) -> Result<Int, CryptoPriceError> { .success(pl
     #expect(outcome == .completed)
     #expect(notifier.delivered.count == 1)
     #expect(store.document.gold?.pricePerOunceCents == 311_035)
+}
+
+@Test @MainActor func watchesInPersonalAreCheckedWhileCompanyIsActive() async throws {
+    let client = ScriptedCryptoClient()
+    client.prices = [btc(55_000), btc(45_000)]
+    let notifier = RecordingNotifier()
+    let (store, directory) = makeStore(client: client, notifier: notifier)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let companyID = try #require(store.addContext(name: "Spółka", kind: .limitedCompany))
+    #expect(store.activeContextID == companyID)
+    let company = try encoded(store.document(in: companyID))
+
+    await store.checkPriceWatches()
+    #expect(notifier.delivered.isEmpty)
+    await store.checkPriceWatches()
+    #expect(notifier.delivered.count == 1)
+    let title = try #require(notifier.delivered.first?.title)
+    #expect(title.hasPrefix("Prywatny / rodzinny: "))
+    #expect(title.contains("BTC"))
+    #expect(store.activeContextID == companyID)
+    #expect(try encoded(store.document(in: companyID)) == company)
+    let personal = try #require(store.document(in: FinanceContext.personalID))
+    #expect(personal.allPriceWatches.first?.history.count == 1)
+    #expect(personal.allCryptoAssets.first?.pricePerUnitPLNUnits == 4_500_000_000_000)
+    #expect(store.priceWatchErrors.isEmpty)
+}
+
+@Test @MainActor func singleContextAlertTitleHasNoPrefix() async throws {
+    let client = ScriptedCryptoClient()
+    client.prices = [btc(45_000)]
+    let notifier = RecordingNotifier()
+    let (store, directory) = makeStore(client: client, notifier: notifier)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    await store.checkPriceWatches()
+    let title = try #require(notifier.delivered.first?.title)
+    #expect(title.hasPrefix("BTC"))
+}
+
+@Test @MainActor func refreshAlreadyRunningSkipsTheWatchWithoutAlertOrError() async {
+    let client = HeldCryptoClient()
+    let notifier = RecordingNotifier()
+    let (store, directory) = makeStore(client: client, notifier: notifier)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Below the 50 000 zł average: evaluating the stale price would alert.
+    ok(store.document.updateCryptoAsset(id: "btc") { $0.pricePerUnitPLNUnits = 4_500_000_000_000; return true })
+    let running = Task { await store.refreshCryptoPrice(id: "btc") }
+    await client.hold.waitUntilHeld()
+
+    let outcome = await store.checkPriceWatches()
+    #expect(outcome == .completed)
+    #expect(notifier.delivered.isEmpty)
+    #expect(store.priceWatchErrors["w"] == nil)
+    #expect(store.priceWatchLastChecked == nil)
+    #expect(store.document.allPriceWatches[0].history.isEmpty)
+
+    await client.hold.release(5_500_000_000_000)
+    _ = await running.value
+}
+
+@Test @MainActor func soldAssetInAnotherContextIsRearmedThere() async throws {
+    let client = ScriptedCryptoClient()
+    client.prices = [btc(45_000)]
+    let notifier = RecordingNotifier()
+    let (store, directory) = makeStore(client: client, notifier: notifier)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    await store.checkPriceWatches()
+    #expect(store.document.allPriceWatches[0].averageAlertActive == true)
+    var sold = store.document.allCryptoAssets[0]
+    sold.trades.append(CryptoTrade(id: "s", date: "2026-02-01", kind: .sell, quantityUnits: 100_000_000,
+                                   amountCents: 100))
+    #expect(store.upsertCryptoAsset(sold))
+    let companyID = try #require(store.addContext(name: "Spółka", kind: .limitedCompany))
+    let company = try encoded(store.document(in: companyID))
+
+    await store.checkPriceWatches()
+    #expect(store.priceWatchErrors["w"] == "Aktywo nie jest już w portfelu.")
+    #expect(store.document(in: FinanceContext.personalID)?.allPriceWatches.first?.averageAlertActive == false)
+    #expect(try encoded(store.document(in: companyID)) == company)
+    let saved = try decodedFile(Data(contentsOf: directory.appendingPathComponent("budget.json")))
+    #expect(saved[document: FinanceContext.personalID]?.allPriceWatches.first?.averageAlertActive == false)
 }

@@ -15,8 +15,10 @@ protocol PriceAlertNotifying: AnyObject {
 }
 
 enum PriceAlertText {
-    static func title(for alert: PriceAlert) -> String {
-        "\(alert.assetName): cena \(alert.reason.title)"
+    /// `contextName` is given only when the file has more than one context.
+    static func title(for alert: PriceAlert, contextName: String?) -> String {
+        let title = "\(alert.assetName): cena \(alert.reason.title)"
+        return contextName.map { "\($0): \(title)" } ?? title
     }
 
     static func body(for alert: PriceAlert) -> String {
