@@ -279,3 +279,50 @@ private struct SwitchingFixture {
     #expect(blocked.isLoadBlocked)
     #expect(blocked.contextChangeBlockedReason?.contains("wczytany") == true)
 }
+
+@Test @MainActor func familyCompanySharesCanBeAddedEditedAndReopened() throws {
+    let fixture = try SwitchingFixture()
+    defer { fixture.cleanUp() }
+    let store = fixture.makeStore()
+    let addedA = store.document.upsertFamilyMember(FamilyMember(id: "a", name: "Osoba A"))
+    let addedB = store.document.upsertFamilyMember(FamilyMember(id: "b", name: "Osoba B"))
+    #expect(addedA && addedB)
+    store.save()
+
+    let shares = [OwnershipShare(memberID: "a", basisPoints: 8_500),
+                  OwnershipShare(memberID: "b", basisPoints: 200)]
+    let companyID = try #require(store.addContext(name: "Spółka", kind: .limitedCompany, companyShares: shares))
+    let previousURL = fixture.root.appendingPathComponent("budget-before-company-shares.json")
+    let backup = try Data(contentsOf: previousURL)
+    let beforeUpgrade = try decodedFile(backup)
+    #expect(beforeUpgrade.formatVersion == 2)
+    #expect(beforeUpgrade.context(id: companyID) == nil)
+
+    let secondID = try #require(store.addContext(name: "Druga", kind: .limitedCompany))
+    let secondShares = [OwnershipShare(memberID: "a", basisPoints: 1_000)]
+    #expect(store.setCompanyShares(secondShares, contextID: secondID))
+    #expect(store.personalFamilyMembers.map(\.id) == ["a", "b"])
+
+    let reopened = fixture.makeStore()
+    #expect(reopened.file.context(id: companyID)?.companyShares == shares)
+    #expect(reopened.file.context(id: secondID)?.companyShares == secondShares)
+    #expect(reopened.file.formatVersion == 3)
+
+    #expect(reopened.switchContext(to: FinanceContext.personalID))
+    let renamed = reopened.document.upsertFamilyMember(FamilyMember(id: "a", name: "Nowa nazwa"))
+    #expect(renamed)
+    reopened.save()
+    #expect(reopened.personalFamilyMembers.first?.name == "Nowa nazwa")
+    #expect(reopened.file.context(id: companyID)?.companyShares == shares)
+    #expect(!reopened.removeFamilyMember(id: "a"))
+    #expect(reopened.setCompanyShares([], contextID: companyID))
+    #expect(!reopened.removeFamilyMember(id: "a"))
+    #expect(reopened.setCompanyShares([], contextID: secondID))
+    #expect(reopened.removeFamilyMember(id: "a"))
+
+    let saved = try decodedFile(Data(contentsOf: fixture.url))
+    #expect(saved.context(id: companyID)?.companyShares == nil)
+    #expect(saved.context(id: secondID)?.companyShares == nil)
+    #expect(saved.personal.allFamilyMembers.map(\.id) == ["b"])
+    #expect(try Data(contentsOf: previousURL) == backup)
+}

@@ -126,7 +126,7 @@ private func temporaryRoot() -> URL {
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let url = root.appendingPathComponent("budget.json")
-    let newer = Data(#"{"formatVersion":3,"contexts":[]}"#.utf8)
+    let newer = Data(#"{"formatVersion":5,"contexts":[]}"#.utf8)
     try newer.write(to: url)
 
     let store = BudgetStore(fileURL: url)
@@ -202,4 +202,50 @@ private func temporaryRoot() -> URL {
     let saved = try MoneyMapFile.decode(from: Data(contentsOf: remote))
     #expect(saved.wasLegacy == false)
     #expect(saved.file.personal.reserve["2026-12"] == 300)
+}
+
+@Test @MainActor func companySharesUpgradeKeepsPreviousCloudFileInLocalBackup() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let backups = root.appendingPathComponent("backups", isDirectory: true)
+    let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+    let remote = cloud.appendingPathComponent("budget.json")
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    var personal = contextSample(reserve: 100)
+    let added = personal.upsertFamilyMember(FamilyMember(id: "a", name: "Osoba A"))
+    #expect(added)
+    try JSONEncoder().encode(MoneyMapFile(personal: personal)).write(to: remote)
+    let store = BudgetStore(scopedFolder: ScopedBudgetFolder(url: cloud), localBackupDirectory: backups,
+                            localBudgetURL: root.appendingPathComponent("local.json"))
+    await store.waitForSelectedBudgetLoad()
+    await store.waitForRemoteSaves()
+    #expect(!store.isLoadBlocked)
+    #expect(!store.hasPendingSave)
+    let previous = try Data(contentsOf: remote)
+    #expect(try decodedFile(previous).formatVersion == 2)
+
+    let shares = [OwnershipShare(memberID: "a", basisPoints: 8_500)]
+    let id = try #require(store.addContext(name: "Spółka", kind: .limitedCompany, companyShares: shares))
+    await store.waitForRemoteSaves()
+    #expect(!store.hasPendingSave)
+    #expect(try decodedFile(Data(contentsOf: remote)).context(id: id)?.companyShares == shares)
+
+    #expect(store.renameContext(id: id, to: "Nowa nazwa"))
+    await store.waitForRemoteSaves()
+    #expect(try decodedFile(Data(contentsOf: remote)).context(id: id)?.name == "Nowa nazwa")
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-company-shares.json")) == previous)
+
+    let beforeValuation = try Data(contentsOf: remote)
+    #expect(try decodedFile(beforeValuation).formatVersion == 3)
+    let valuation = CompanyValuation(amountCents: 20_000_000, day: "2024-12-01", method: .income)
+    #expect(store.setCompanyOwnership(shares, valuation: valuation, contextID: id))
+    await store.waitForRemoteSaves()
+    let valuedFile = try decodedFile(Data(contentsOf: remote))
+    #expect(valuedFile.formatVersion == 4)
+    #expect(valuedFile.context(id: id)?.companyValuation == valuation)
+
+    #expect(store.setCompanyOwnership(shares, valuation: nil, contextID: id))
+    await store.waitForRemoteSaves()
+    #expect(try decodedFile(Data(contentsOf: remote)).context(id: id)?.companyValuation == nil)
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-company-valuation.json")) == beforeValuation)
 }

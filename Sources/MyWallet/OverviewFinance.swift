@@ -4,6 +4,7 @@ struct OverviewAsset: Identifiable, Equatable {
     let id: String
     let name: String
     let valueCents: Int
+    var detail: String? = nil
 }
 
 struct OverviewLiability: Identifiable, Equatable {
@@ -29,7 +30,7 @@ struct OverviewFinanceSnapshot {
     let movablesWithoutValuation: [String]
     let staleBonds: [String]
 
-    init(document: BudgetDocument, asOf: Date = Date()) {
+    init(document: BudgetDocument, asOf: Date = Date(), companyHoldings: [FamilyCompanyHolding] = []) {
         var assets: [OverviewAsset] = []
         var assetsWithoutQuote: [String] = []
         for (name, portfolio) in [("Złoto", document.gold), ("Srebro", document.silver)] {
@@ -138,7 +139,11 @@ struct OverviewFinanceSnapshot {
         movablesWithoutValuation = document.allMovableAssets.filter {
             $0.latestValuation(on: asOf) == nil
         }.map(\.name)
-        self.assets = assets
+        self.assets = assets + companyHoldings.compactMap { holding in
+            guard let value = holding.familyValueCents else { return nil }
+            return OverviewAsset(id: "company-shares:\(holding.id)", name: "Udziały · \(holding.name)",
+                                 valueCents: value, detail: holding.valuation?.description)
+        }
         self.assetsWithoutQuote = assetsWithoutQuote
         self.insuranceWithoutGuarantee = insuranceWithoutGuarantee
         liabilities = document.allLoans.map { loan in
@@ -167,8 +172,29 @@ struct OverviewFinanceSnapshot {
     }
 }
 
+struct CompanyAssetEstimate {
+    let assetsCents: Int
+    let liabilitiesCents: Int
+    let missing: [String]
+    let hasRecordedBalances: Bool
+
+    init(document: BudgetDocument, asOf: Date = Date()) {
+        let snapshot = OverviewFinanceSnapshot(document: document, asOf: asOf)
+        assetsCents = snapshot.assetTotalCents
+        liabilitiesCents = snapshot.liabilityTotalCents
+        missing = snapshot.assetsWithoutQuote + snapshot.insuranceWithoutGuarantee
+            + snapshot.propertiesWithoutValuation + snapshot.movablesWithoutValuation
+            + snapshot.staleBonds + snapshot.liabilities.filter(\.hasUnresolvedPayments).map(\.name)
+        hasRecordedBalances = !snapshot.assets.isEmpty || !snapshot.liabilities.isEmpty
+    }
+
+    var netAssetsCents: Int { assetsCents - liabilitiesCents }
+    var canUse: Bool { hasRecordedBalances && missing.isEmpty && netAssetsCents >= 0 }
+}
+
 struct OverviewFinanceView: View {
     let document: BudgetDocument
+    let companyHoldings: [FamilyCompanyHolding]
     let showInvestments: () -> Void
     let showCash: () -> Void
     let showSavings: () -> Void
@@ -179,8 +205,12 @@ struct OverviewFinanceView: View {
     let showMovables: () -> Void
     let showNetWorth: () -> Void
 
-    private var snapshot: OverviewFinanceSnapshot { OverviewFinanceSnapshot(document: document) }
-    private var family: FamilyBalanceSnapshot { FamilyBalanceSnapshot(document: document) }
+    private var snapshot: OverviewFinanceSnapshot {
+        OverviewFinanceSnapshot(document: document, companyHoldings: companyHoldings)
+    }
+    private var family: FamilyBalanceSnapshot {
+        FamilyBalanceSnapshot(document: document, companyHoldings: companyHoldings)
+    }
     private let colors: [Color] = [.yellow, .gray, .blue, .green, .purple, .orange]
 
     var body: some View {
@@ -204,7 +234,7 @@ struct OverviewFinanceView: View {
             }
             assetPanel
             liabilityPanel
-            Text("Zakres: aktywa obejmują złoto, srebro, kryptowaluty, akcje i gotówkę z zapisanym kursem, potwierdzony gwarantowany wykup polis oraz ostatnie zapisane wyceny nieruchomości i majątku ruchomego. Niegwarantowany zysk i świadczenie na wypadek śmierci są poza sumą. Salda kredytów, planów spłaty i wyceny nieruchomości oraz majątku ruchomego mogą pochodzić z różnych dat.")
+            Text("Zakres: aktywa obejmują złoto, srebro, kryptowaluty, akcje i gotówkę z zapisanym kursem, potwierdzony gwarantowany wykup polis oraz ostatnie zapisane wyceny nieruchomości i majątku ruchomego. Suma obejmuje wycenione udziały rodziny w spółkach w kontekście prywatnym. Niegwarantowany zysk i świadczenie na wypadek śmierci są poza sumą. Salda kredytów, planów spłaty i wyceny nieruchomości oraz majątku ruchomego mogą pochodzić z różnych dat.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -255,7 +285,12 @@ struct OverviewFinanceView: View {
                     let share = Double(asset.valueCents) / Double(max(snapshot.assetTotalCents, 1))
                     HStack {
                         Circle().fill(colors[index % colors.count]).frame(width: 10, height: 10)
-                        Text(asset.name)
+                        VStack(alignment: .leading) {
+                            Text(asset.name)
+                            if let detail = asset.detail {
+                                Text(detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         Text(percent(share)).foregroundStyle(.secondary)
                         Text(Money.format(asset.valueCents)).monospacedDigit()
@@ -263,6 +298,15 @@ struct OverviewFinanceView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+            }
+            ForEach(companyHoldings.filter { $0.familyValueCents == nil }) { holding in
+                HStack {
+                    Text("Udziały · \(holding.name)")
+                    Spacer()
+                    Text(holding.unavailableValueLabel)
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
             }
             if !snapshot.assetsWithoutQuote.isEmpty {
                 Label("Wymagają wyceny lub uzgodnienia: \(snapshot.assetsWithoutQuote.joined(separator: ", ")). Sprawdź kurs oraz dane rachunku.",

@@ -10,6 +10,25 @@ struct OwnershipShare: Codable, Equatable {
     var basisPoints: Int
 }
 
+enum OwnershipPercentage {
+    static func format(_ basisPoints: Int) -> String {
+        String(format: "%d,%02d", basisPoints / 100, basisPoints % 100)
+    }
+
+    static func parse(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return 0 }
+        let parts = trimmed.replacingOccurrences(of: ".", with: ",").split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let whole = Int(parts[0]), (0...100).contains(whole) else { return nil }
+        let fractional = parts.count == 2 ? String(parts[1]) : ""
+        guard fractional.count <= 2, fractional.allSatisfy(\.isNumber),
+              let fraction = Int(fractional.padding(toLength: 2, withPad: "0", startingAt: 0))
+        else { return nil }
+        let result = whole * 100 + fraction
+        return result <= 10_000 ? result : nil
+    }
+}
+
 struct OwnershipAssignment: Identifiable, Codable, Equatable {
     var id: String // Stable asset or liability key.
     var shares: [OwnershipShare]
@@ -46,7 +65,7 @@ struct FamilyBalanceSnapshot {
     var netTotalCents: Int { assetTotalCents - liabilityTotalCents }
     var unassignedNetCents: Int { unassignedAssetsCents - unassignedLiabilitiesCents }
 
-    init(document: BudgetDocument, asOf: Date = Date()) {
+    init(document: BudgetDocument, asOf: Date = Date(), companyHoldings: [FamilyCompanyHolding] = []) {
         var items: [FamilyBalanceItem] = []
         for (key, name, portfolio) in [("gold", "Złoto", document.gold),
                                         ("silver", "Srebro", document.silver)] {
@@ -111,8 +130,6 @@ struct FamilyBalanceSnapshot {
             items.append(FamilyBalanceItem(id: "liability:\(liability.id)", name: liability.name,
                 kind: .liability, valueCents: liability.balanceCents))
         }
-        self.items = items
-
         var assignments: [String: [OwnershipShare]] = [:]
         let validMemberIDs = Set((document.familyMembers ?? []).map(\.id))
         for assignment in document.ownershipAssignments ?? [] {
@@ -144,6 +161,14 @@ struct FamilyBalanceSnapshot {
                 memberAmounts: &memberAmounts, unassignedAssets: &unassignedAssets,
                 unassignedLiabilities: &unassignedLiabilities)
         }
+        for holding in companyHoldings {
+            items.append(FamilyBalanceItem(id: "company-shares:\(holding.id)", name: holding.name,
+                                           kind: .asset, valueCents: holding.familyValueCents))
+            for (memberID, amount) in holding.amountsByMember {
+                memberAmounts[memberID, default: (0, 0)].assets += amount
+            }
+        }
+        self.items = items
         members = (document.familyMembers ?? []).map { member in
             let totals = memberAmounts[member.id] ?? (0, 0)
             return FamilyMemberBalance(id: member.id, name: member.name,

@@ -24,6 +24,24 @@ extension BudgetStore {
     }
 
     var contexts: [FinanceContext] { file.contexts }
+    var personalFamilyMembers: [FamilyMember] { file.personal.allFamilyMembers }
+
+    var familyCompanyHoldings: [FamilyCompanyHolding] {
+        FamilyCompanyHolding.fittingInAssetTotals(file.familyCompanyHoldings(contextID: activeContextID),
+                                                  for: file.personal)
+    }
+
+    func hasCompanyShares(for memberID: String) -> Bool {
+        activeContextID == FinanceContext.personalID && file.hasCompanyShares(for: memberID)
+    }
+
+    @discardableResult
+    func removeFamilyMember(id: String) -> Bool {
+        guard canChangeContexts, !hasCompanyShares(for: id), document.removeFamilyMember(id: id)
+        else { return false }
+        save()
+        return !hasPendingSave
+    }
 
     var activeContext: FinanceContext {
         file.context(id: activeContextID) ?? file.context(id: FinanceContext.personalID)
@@ -56,12 +74,12 @@ extension BudgetStore {
 
     /// Adds an empty context for the current month, saves it and makes it active.
     @discardableResult
-    func addContext(name: String, kind: FinanceContextKind) -> String? {
+    func addContext(name: String, kind: FinanceContextKind, companyShares: [OwnershipShare] = []) -> String? {
         guard canChangeContexts else { return nil }
         let month = monthProvider()
         var added: String?
         guard changeContexts({ file in
-            added = file.addContext(name: name, kind: kind, month: month)
+            added = file.addContext(name: name, kind: kind, month: month, companyShares: companyShares)
             return added != nil
         }), let id = added else { return nil }
         save()
@@ -69,6 +87,31 @@ extension BudgetStore {
         guard file.context(id: id) != nil else { return nil }
         activate(id)
         return id
+    }
+
+    func setCompanyShares(_ shares: [OwnershipShare], contextID: String) -> Bool {
+        guard canChangeContexts, changeContexts({ $0.setCompanyShares(shares, contextID: contextID) })
+        else { return false }
+        save()
+        return !hasPendingSave
+    }
+
+    func setCompanyOwnership(_ shares: [OwnershipShare], valuation: CompanyValuation?, contextID: String) -> Bool {
+        guard canChangeContexts, changeContexts({ updated in
+            guard updated.setCompanyShares(shares, contextID: contextID),
+                  updated.setCompanyValuation(valuation, contextID: contextID) else { return false }
+            if valuation != nil && !shares.isEmpty {
+                let holdings = updated.familyCompanyHoldings(contextID: FinanceContext.personalID)
+                if FamilyCompanyHolding.fittingInAssetTotals(holdings, for: updated.personal)
+                    .contains(where: \.exceedsAssetTotalLimit) {
+                    errorMessage = "Łączna wartość aktywów przekracza obsługiwany zakres. Sprawdź wpisaną kwotę."
+                    return false
+                }
+            }
+            return true
+        }) else { return false }
+        save()
+        return !hasPendingSave
     }
 
     @discardableResult

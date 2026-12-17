@@ -39,6 +39,13 @@ struct AddContextSheet: View {
     @State private var name = ""
     @State private var kind: FinanceContextKind = .soleProprietorship
     @State private var addFailed = false
+    @State private var isSaving = false
+    @State private var percentages: [String: String] = [:]
+
+    private var shares: [OwnershipShare]? {
+        guard kind == .limitedCompany else { return [] }
+        return CompanyShareFields.validShares(members: store.personalFamilyMembers, percentages: percentages)
+    }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -51,7 +58,11 @@ struct AddContextSheet: View {
                     Label(kind.title, systemImage: kind.symbol).tag(kind)
                 }
             }
-            Text("Nowy kontekst ma osobne, puste dane z bieżącym miesiącem.")
+            .pickerStyle(.segmented)
+            if kind == .limitedCompany {
+                CompanyShareFields(members: store.personalFamilyMembers, percentages: $percentages)
+            }
+            Text("Nowy kontekst rozpoczyna się od bieżącego miesiąca i ma osobny budżet.")
                 .font(.caption).foregroundStyle(.secondary)
             if addFailed {
                 Text("Nie udało się dodać kontekstu. \(store.errorMessage ?? "Spróbuj ponownie.")")
@@ -63,18 +74,26 @@ struct AddContextSheet: View {
                 Button("Anuluj") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Dodaj") {
-                    // A failed save keeps the sheet open, so the user sees why nothing was added.
-                    if store.addContext(name: trimmedName, kind: kind) != nil { dismiss() } else { addFailed = true }
+                    guard let shares else { return }
+                    isSaving = true
+                    Task {
+                        let id = store.addContext(name: trimmedName, kind: kind, companyShares: shares)
+                        await store.waitForRemoteSaves()
+                        isSaving = false
+                        if id != nil && !store.hasPendingSave { dismiss() } else { addFailed = true }
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmedName.isEmpty || !store.canChangeContexts)
+                .disabled(trimmedName.isEmpty || shares == nil || !store.canChangeContexts)
             }
         }
+        .disabled(isSaving)
         .padding(24)
-        .frame(width: 420)
+        .frame(width: 440)
         .onChange(of: name) { addFailed = false }
         .onChange(of: kind) { addFailed = false }
+        .onChange(of: percentages) { addFailed = false }
     }
 }
 
@@ -88,6 +107,7 @@ struct AddContextSheet: View {
 struct ManageContextsView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var contextPendingDeletion: FinanceContext?
+    @State private var companyToEdit: FinanceContext?
     var renameSession = ContextRenameSession()
 
     var body: some View {
@@ -97,7 +117,9 @@ struct ManageContextsView: View {
                 .foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(store.contexts) { context in
-                    ContextRow(context: context, session: renameSession) { contextPendingDeletion = context }
+                    ContextRow(context: context, session: renameSession,
+                               onEditShares: { companyToEdit = context },
+                               onDelete: { contextPendingDeletion = context })
                     Divider()
                 }
             }
@@ -106,6 +128,9 @@ struct ManageContextsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
         .disabled(!store.canChangeContexts)
+        .sheet(item: $companyToEdit) { company in
+            CompanySharesSheet(company: company)
+        }
         .confirmationDialog("Usunąć kontekst „\(contextPendingDeletion?.name ?? "")”?", isPresented: Binding(
             get: { contextPendingDeletion != nil },
             set: { if !$0 { contextPendingDeletion = nil } }
@@ -123,13 +148,16 @@ private struct ContextRow: View {
     @EnvironmentObject private var store: BudgetStore
     let context: FinanceContext
     let session: ContextRenameSession
+    let onEditShares: () -> Void
     let onDelete: () -> Void
     @State private var draft: String
     @FocusState private var editing: Bool
 
-    init(context: FinanceContext, session: ContextRenameSession, onDelete: @escaping () -> Void) {
+    init(context: FinanceContext, session: ContextRenameSession,
+         onEditShares: @escaping () -> Void, onDelete: @escaping () -> Void) {
         self.context = context
         self.session = session
+        self.onEditShares = onEditShares
         self.onDelete = onDelete
         _draft = State(initialValue: context.name)
     }
@@ -148,6 +176,13 @@ private struct ContextRow: View {
             Text(context.kind.title)
                 .foregroundStyle(.secondary)
                 .frame(width: 140, alignment: .leading)
+            if context.kind == .limitedCompany {
+                Button(action: onEditShares) {
+                    let total = (context.companyShares ?? []).reduce(0) { $0 + $1.basisPoints }
+                    Text(total == 0 ? "Udziały" : "Udziały · \(OwnershipPercentage.format(total))%")
+                }
+                .accessibilityLabel("Udziały w spółce \(context.name)")
+            }
             if context.id != FinanceContext.personalID {
                 Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
                     .help("Usuń kontekst")

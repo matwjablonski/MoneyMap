@@ -17,7 +17,7 @@ struct FamilySettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Członkowie rodziny").font(.title2.bold())
-                    Text("Udziały w każdym składniku sumują się do 100%.")
+                    Text("Udziały w każdym aktywie lub zobowiązaniu sumują się do 100%.")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -75,8 +75,11 @@ struct FamilySettingsView: View {
         ), titleVisibility: .visible) {
             Button("Usuń osobę", role: .destructive) {
                 if let memberPendingDeletion {
-                    if store.document.removeFamilyMember(id: memberPendingDeletion.id) { store.save() }
-                    else { error = "Najpierw usuń tę osobę z przypisań aktywów i zobowiązań." }
+                    if store.hasCompanyShares(for: memberPendingDeletion.id) {
+                        error = "Najpierw usuń udziały tej osoby w sekcji Konteksty."
+                    } else if !store.removeFamilyMember(id: memberPendingDeletion.id) {
+                        error = store.errorMessage ?? "Najpierw usuń tę osobę z przypisań aktywów i zobowiązań."
+                    }
                 }
                 memberPendingDeletion = nil
             }
@@ -101,7 +104,7 @@ struct FamilySettingsView: View {
                         Text(hasLegacyStockShares ? "Dotychczasowe przypisania spółek · przypisz cały portfel, aby je zastąpić"
                              : shares.isEmpty ? "Nieprzypisane" : shares.map { share in
                             let name = store.document.allFamilyMembers.first(where: { $0.id == share.memberID })?.name ?? "?"
-                            return "\(name) \(OwnershipEditor.format(share.basisPoints))%"
+                            return "\(name) \(OwnershipPercentage.format(share.basisPoints))%"
                         }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -163,31 +166,14 @@ private struct OwnershipEditor: View {
         self.members = members
         self.onSave = onSave
         _percentages = State(initialValue: Dictionary(uniqueKeysWithValues: current.map {
-            ($0.memberID, Self.format($0.basisPoints))
+            ($0.memberID, OwnershipPercentage.format($0.basisPoints))
         }))
-    }
-
-    static func format(_ basisPoints: Int) -> String {
-        String(format: "%d,%02d", basisPoints / 100, basisPoints % 100)
-    }
-
-    private static func parse(_ text: String) -> Int? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return 0 }
-        let parts = trimmed.replacingOccurrences(of: ".", with: ",").split(separator: ",", omittingEmptySubsequences: false)
-        guard parts.count <= 2, let whole = Int(parts[0]), (0...100).contains(whole) else { return nil }
-        let fractional = parts.count == 2 ? String(parts[1]) : ""
-        guard fractional.count <= 2, fractional.allSatisfy(\.isNumber),
-              let fraction = Int(fractional.padding(toLength: 2, withPad: "0", startingAt: 0))
-        else { return nil }
-        let result = whole * 100 + fraction
-        return result <= 10_000 ? result : nil
     }
 
     private var parsed: [OwnershipShare]? {
         var result: [OwnershipShare] = []
         for member in members {
-            guard let amount = Self.parse(percentages[member.id] ?? "") else { return nil }
+            guard let amount = OwnershipPercentage.parse(percentages[member.id] ?? "") else { return nil }
             if amount > 0 { result.append(OwnershipShare(memberID: member.id, basisPoints: amount)) }
         }
         return result
@@ -214,7 +200,7 @@ private struct OwnershipEditor: View {
             }
             if let parsed {
                 let sum = parsed.reduce(0) { $0 + $1.basisPoints }
-                Text("Suma: \(Self.format(sum))%")
+                Text("Suma: \(OwnershipPercentage.format(sum))%")
                     .foregroundStyle(sum == 10_000 ? .green : .orange)
             } else {
                 Text("Nieprawidłowy procent").foregroundStyle(.red)

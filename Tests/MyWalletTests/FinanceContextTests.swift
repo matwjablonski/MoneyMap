@@ -47,8 +47,8 @@ private func sortedEncoder() -> JSONEncoder {
 }
 
 @Test func newerFormatIsRejected() {
-    let data = Data(#"{"formatVersion":3,"contexts":[]}"#.utf8)
-    #expect(throws: MoneyMapFileError.unsupportedFormat(3)) {
+    let data = Data(#"{"formatVersion":5,"contexts":[]}"#.utf8)
+    #expect(throws: MoneyMapFileError.unsupportedFormat(5)) {
         try MoneyMapFile.decode(from: data)
     }
 }
@@ -90,4 +90,47 @@ private func sortedEncoder() -> JSONEncoder {
     let removedJDG = file.removeContext(id: id)
     #expect(removedJDG)
     #expect(file.context(id: id) == nil)
+}
+
+@Test func companySharesRequireKnownUniqueFamilyMembersAndAtMostOneHundredPercent() throws {
+    var file = MoneyMapFile(personal: MoneyMapFile.emptyDocument(month: "2026-12"))
+    let addedA = file.personal.upsertFamilyMember(FamilyMember(id: "a", name: "Osoba A"))
+    let addedB = file.personal.upsertFamilyMember(FamilyMember(id: "b", name: "Osoba B"))
+    #expect(addedA && addedB)
+    let addedCompany = file.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let addedBusiness = file.addContext(name: "JDG", kind: .soleProprietorship, month: "2026-12")
+    let company = try #require(addedCompany)
+    let business = try #require(addedBusiness)
+    let original = try JSONEncoder().encode(file)
+    let olderFile = try MoneyMapFile.decode(from: original).file
+    #expect(olderFile.formatVersion == 2)
+    #expect(olderFile.context(id: company)?.companyShares == nil)
+
+    let first = OwnershipShare(memberID: "a", basisPoints: 8_500)
+    let invalidShares = [
+        [first, first],
+        [first, OwnershipShare(memberID: "b", basisPoints: 1_501)],
+        [OwnershipShare(memberID: "unknown", basisPoints: 100)],
+        [OwnershipShare(memberID: "a", basisPoints: -1)],
+        [OwnershipShare(memberID: "a", basisPoints: 0)]
+    ]
+    for shares in invalidShares {
+        let saved = file.setCompanyShares(shares, contextID: company)
+        #expect(!saved)
+    }
+    let savedInBusiness = file.setCompanyShares([first], contextID: business)
+    let createdWithShares = file.addContext(name: "Inna JDG", kind: .soleProprietorship, month: "2026-12",
+                                            companyShares: [first])
+    #expect(!savedInBusiness)
+    #expect(createdWithShares == nil)
+    #expect(file.context(id: company)?.companyShares == nil)
+
+    let savedAtLimit = file.setCompanyShares([first, OwnershipShare(memberID: "b", basisPoints: 1_500)],
+                                            contextID: company)
+    #expect(savedAtLimit)
+    let saved = try MoneyMapFile.decode(from: JSONEncoder().encode(file)).file
+    #expect(saved.context(id: company)?.companyShares?.map(\.basisPoints) == [8_500, 1_500])
+    #expect(saved.formatVersion == 3)
+    #expect(OwnershipPercentage.parse("2,25") == 225)
+    #expect(OwnershipPercentage.parse("2,251") == nil)
 }

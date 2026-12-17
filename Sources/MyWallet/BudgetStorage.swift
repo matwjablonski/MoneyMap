@@ -145,6 +145,16 @@ enum BudgetFileIO {
         return try result.get()
     }
 
+    static func backUpMigration(_ data: Data, named name: String, in directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var url = directory.appendingPathComponent("\(name).json")
+        if let existing = try? Data(contentsOf: url) {
+            if existing == data { return }
+            url = directory.appendingPathComponent("\(name)-\(UUID().uuidString).json")
+        }
+        try data.write(to: url, options: .withoutOverwriting)
+    }
+
     static func write(_ data: Data, to url: URL, coordinated: Bool,
                       localBackupDirectory: URL,
                       validateCurrent: @escaping (Data?) throws -> Void) throws {

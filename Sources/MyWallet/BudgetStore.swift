@@ -31,16 +31,6 @@ final class BudgetStore: ObservableObject {
         MoneyMapFile(personal: BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:]))
     }
 
-    private static func backUpBeforeContexts(_ data: Data, in directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var url = directory.appendingPathComponent("budget-before-contexts.json")
-        if let existing = try? Data(contentsOf: url) {
-            if existing == data { return }
-            url = directory.appendingPathComponent("budget-before-contexts-\(UUID().uuidString).json")
-        }
-        try data.write(to: url, options: .withoutOverwriting)
-    }
-
     static let activeContextKey = "MoneyMap.activeContextID"
 
     @Published private(set) var file: MoneyMapFile {
@@ -445,7 +435,7 @@ final class BudgetStore: ObservableObject {
         }
         if let legacyData = pendingContextsBackup {
             do {
-                try Self.backUpBeforeContexts(legacyData, in: localBackupDirectory)
+                try BudgetFileIO.backUpMigration(legacyData, named: "budget-before-contexts", in: localBackupDirectory)
                 pendingContextsBackup = nil
             } catch {
                 pendingFile = file
@@ -477,6 +467,7 @@ final class BudgetStore: ObservableObject {
                 try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             }
             let data = try JSONEncoder().encode(file)
+            let backupNames = migrationBackupNames(for: file)
             try BudgetFileIO.write(data, to: fileURL, coordinated: scopedFolder != nil,
                                    localBackupDirectory: localBackupDirectory) { [self] currentData in
                 guard BudgetFileIO.sameContents(currentData, lastSavedData) else {
@@ -491,6 +482,11 @@ final class BudgetStore: ObservableObject {
                         }
                     }
                     throw BudgetPersistenceError.changedOnDisk
+                }
+                if let currentData {
+                    for name in backupNames {
+                        try BudgetFileIO.backUpMigration(currentData, named: name, in: localBackupDirectory)
+                    }
                 }
             }
             lastSavedFile = file
@@ -516,11 +512,17 @@ final class BudgetStore: ObservableObject {
         do {
             let data = try JSONEncoder().encode(snapshot)
             let expected = lastSavedData
+            let backupNames = migrationBackupNames(for: snapshot)
             try await Task.detached {
                 try BudgetFileIO.write(data, to: target, coordinated: true,
                                        localBackupDirectory: backupDirectory) { currentData in
                     guard BudgetFileIO.sameContents(currentData, expected) else {
                         throw BudgetPersistenceError.changedOnDisk
+                    }
+                    if let currentData {
+                        for name in backupNames {
+                            try BudgetFileIO.backUpMigration(currentData, named: name, in: backupDirectory)
+                        }
                     }
                 }
             }.value
@@ -540,6 +542,17 @@ final class BudgetStore: ObservableObject {
                 pendingRecoveryPath = recoveryURL.path
             }
             errorMessage = "Nie udało się zapisać zmian: \(error.localizedDescription)"
+        }
+    }
+
+    private func migrationBackupNames(for snapshot: MoneyMapFile) -> [String] {
+        guard let previousVersion = lastSavedFile?.formatVersion else { return [] }
+        let migrations = [
+            (MoneyMapFile.companySharesFormatVersion, "budget-before-company-shares"),
+            (MoneyMapFile.companyValuationFormatVersion, "budget-before-company-valuation")
+        ]
+        return migrations.compactMap { version, name in
+            previousVersion < version && snapshot.formatVersion >= version ? name : nil
         }
     }
 

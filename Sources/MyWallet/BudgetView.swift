@@ -316,6 +316,7 @@ struct BudgetView: View {
     private var overview: some View {
         VStack(alignment: .leading, spacing: 24) {
             OverviewFinanceView(document: document,
+                                companyHoldings: store.familyCompanyHoldings,
                                 showInvestments: { section = .investments },
                                 showCash: { section = .cash },
                                 showSavings: { section = .savings },

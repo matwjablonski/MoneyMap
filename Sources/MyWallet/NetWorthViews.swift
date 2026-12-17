@@ -4,7 +4,10 @@ struct NetWorthWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var selectedMemberID = ""
 
-    private var family: FamilyBalanceSnapshot { FamilyBalanceSnapshot(document: store.document) }
+    private var companyHoldings: [FamilyCompanyHolding] { store.familyCompanyHoldings }
+    private var family: FamilyBalanceSnapshot {
+        FamilyBalanceSnapshot(document: store.document, companyHoldings: companyHoldings)
+    }
     private var finance: OverviewFinanceSnapshot { OverviewFinanceSnapshot(document: store.document) }
     private var selectedMember: FamilyMemberBalance? {
         family.members.first(where: { $0.id == selectedMemberID }) ?? family.members.first
@@ -20,6 +23,7 @@ struct NetWorthWorkspaceView: View {
             familySummary
             personSummary
             reconciliation
+            if !companyHoldings.isEmpty { companyHoldingsPanel }
             coverage
         }
     }
@@ -96,11 +100,46 @@ struct NetWorthWorkspaceView: View {
         .netWorthPanel()
     }
 
+    private var companyHoldingsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Udziały w spółkach").font(.title2.bold())
+            ForEach(companyHoldings) { holding in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(holding.name)
+                        Spacer()
+                        Text(holding.familyValueCents.map(Money.format) ?? holding.unavailableValueLabel)
+                    }
+                    .font(.headline)
+                    .accessibilityElement(children: .combine)
+                    if let valuation = holding.valuation {
+                        Text(valuation.description).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(store.personalFamilyMembers) { member in
+                        if let share = holding.shares.first(where: { $0.memberID == member.id }) {
+                            HStack {
+                                Text("\(member.name) · \(OwnershipPercentage.format(share.basisPoints))%")
+                                Spacer()
+                                if let amount = holding.amountsByMember[member.id] { Text(Money.format(amount)) }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+        }
+        .netWorthPanel()
+    }
+
     private var coverage: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Zakres obliczeń").font(.headline)
             Text("Uwzględniamy ostatnie zapisane wyceny nieruchomości i majątku ruchomego, złoto, srebro, kryptowaluty, akcje i gotówkę z kursem, gwarantowany wykup polis inwestycyjnych, salda kredytów i pozostałych zobowiązań. Wyceny i salda mogą pochodzić z różnych dat.")
                 .foregroundStyle(.secondary)
+            if store.activeContextID == FinanceContext.personalID {
+                Text("Wynik rodziny obejmuje także wycenione udziały jej członków w spółkach.")
+                    .foregroundStyle(.secondary)
+            }
             let missing = finance.assetsWithoutQuote + finance.insuranceWithoutGuarantee
                 + finance.propertiesWithoutValuation + finance.movablesWithoutValuation
             if !missing.isEmpty {
