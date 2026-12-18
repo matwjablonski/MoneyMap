@@ -135,3 +135,31 @@ private func cashDocument(_ months: [String], opening: Int = 100_00) -> BudgetDo
     #expect(removed)
     #expect(document.cashReportSummary(month: "2026-11")?.rows.count == 3)
 }
+
+private let cashAsOf = ISO8601DateFormatter().date(from: "2026-11-30T12:00:00Z")!
+
+@Test func overviewCashIncludesTheCashRegister() {
+    let document = cashDocument(["2026-11"], opening: 500_00)
+    let snapshot = OverviewFinanceSnapshot(document: document, asOf: cashAsOf)
+    #expect(snapshot.assets.first { $0.id == "cash" }?.valueCents == 500_00)
+}
+
+@Test func negativeCashRegisterCountsAsZero() {
+    var document = cashDocument(["2026-11"], opening: 10_00)
+    let saved = document.upsertCashReportEntry(cashEntry("e", "2026-11-02", expense: 40_00), month: "2026-11")
+    #expect(saved)
+    let snapshot = OverviewFinanceSnapshot(document: document, asOf: cashAsOf)
+    #expect(snapshot.assets.first { $0.id == "cash" }?.valueCents ?? 0 == 0)
+    let family = FamilyBalanceSnapshot(document: document, asOf: cashAsOf)
+    #expect(family.items.first { $0.id == "cash-register" }?.valueCents == 0)
+}
+
+@Test func familyBalanceListsTheCashRegister() {
+    let document = cashDocument(["2026-11"], opening: 500_00)
+    let family = FamilyBalanceSnapshot(document: document, asOf: cashAsOf)
+    let item = family.items.first { $0.id == "cash-register" }
+    #expect(item?.name == "PLN · Kasa (raport kasowy)")
+    #expect(item?.valueCents == 500_00)
+    let none = FamilyBalanceSnapshot(document: MoneyMapFile.emptyDocument(month: "2026-11"), asOf: cashAsOf)
+    #expect(!none.items.contains { $0.id == "cash-register" })
+}

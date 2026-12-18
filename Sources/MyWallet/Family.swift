@@ -100,6 +100,10 @@ struct FamilyBalanceSnapshot {
                 name: "\(position.currency.rawValue) · \(position.location)", kind: .asset,
                 valueCents: position.valueCents(quote: document.cashQuote(for: position.currency))))
         }
+        if let register = document.cashRegisterBalance(asOf: LoanDates.format(asOf)) {
+            items.append(FamilyBalanceItem(id: "cash-register", name: "PLN · Kasa (raport kasowy)",
+                kind: .asset, valueCents: max(0, register)))
+        }
         for account in document.allBrokerCashAccounts {
             items.append(FamilyBalanceItem(id: "broker-cash:\(account.id)",
                 name: "\(account.account.title) · \(account.platform) · \(account.currency.rawValue)",

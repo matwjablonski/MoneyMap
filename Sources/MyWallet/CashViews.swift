@@ -32,6 +32,8 @@ private struct CashQuoteEdit: Identifiable {
 
 struct CashWorkspaceView: View {
     @EnvironmentObject private var store: BudgetStore
+    /// Opens the cash report section; nil hides the button.
+    var onOpenCashReport: (() -> Void)? = nil
     @State private var editedPosition: CashPosition?
     @State private var editedPurchase: CashPurchaseEdit?
     @State private var editedWithdrawal: CashWithdrawalEdit?
@@ -72,11 +74,14 @@ struct CashWorkspaceView: View {
                 } label: { Label("Dodaj miejsce", systemImage: "plus") }
                     .buttonStyle(.borderedProminent)
             }
-            if positions.isEmpty {
+            if let register = store.document.cashRegisterBalance(asOf: LoanDates.format(Date())) {
+                cashRegisterCard(register)
+            }
+            if positions.isEmpty && store.document.allCashReports.isEmpty {
                 ContentUnavailableView("Brak gotówki", systemImage: "banknote",
                     description: Text("Dodaj miejsce przechowywania, a następnie wpisz posiadane kwoty."))
                     .frame(maxWidth: .infinity, minHeight: 230)
-            } else {
+            } else if !positions.isEmpty {
                 let valued = positions.compactMap {
                     $0.valueCents(quote: store.document.cashQuote(for: $0.currency))
                 }
@@ -159,6 +164,25 @@ struct CashWorkspaceView: View {
             Button("OK") { dismissAlert() }
         } message: { Text(alertMessage ?? "") }
         .onChange(of: store.activeContextID) { error = nil }
+    }
+
+    private func cashRegisterCard(_ balance: Int) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Kasa (raport kasowy)").font(.headline)
+                Text("PLN · stan z raportu kasowego; zmieniasz go w raporcie.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(Money.format(balance)).font(.title3.bold()).monospacedDigit()
+                .foregroundStyle(balance < 0 ? Color.red : Color.primary)
+            if let onOpenCashReport {
+                Button("Otwórz raport kasowy", systemImage: "arrow.right.circle", action: onOpenCashReport)
+            }
+        }
+        .padding(16)
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
     }
 
     private func positionCard(_ position: CashPosition) -> some View {

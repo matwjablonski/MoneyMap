@@ -68,9 +68,10 @@ struct OverviewFinanceSnapshot {
         let valuedCash = cashPositions.compactMap { position in
             position.valueCents(quote: document.cashQuote(for: position.currency))
         }
-        if !valuedCash.isEmpty {
+        let cashRegister = document.cashRegisterBalance(asOf: LoanDates.format(asOf)).map { max(0, $0) }
+        if !valuedCash.isEmpty || cashRegister != nil {
             assets.append(OverviewAsset(id: "cash", name: "Gotówka",
-                valueCents: valuedCash.reduce(0, +)))
+                valueCents: valuedCash.reduce(0, +) + (cashRegister ?? 0)))
         }
         assetsWithoutQuote.append(contentsOf: cashPositions.filter {
             $0.valueCents(quote: document.cashQuote(for: $0.currency)) == nil
