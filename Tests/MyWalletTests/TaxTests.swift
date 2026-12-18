@@ -178,3 +178,31 @@ private func payment(_ id: String, tax: String, _ start: String, _ end: String? 
     #expect(missing.map(\.period.title) == ["05.2026", "09.2026", "IV kw. 2026"])
     #expect(missing.map(\.dueDate) == ["2026-06-25", "2026-10-26", "2027-01-25"])
 }
+
+@Test func paidTaxSummariesGroupPaidAmountsByPeriodYear() {
+    var document = taxDocument()
+    let zus = TaxObligation.make(kind: .zus, contextKind: .soleProprietorship, startPeriod: "2025-01", id: "zus")
+    let vat = TaxObligation.make(kind: .vat, contextKind: .soleProprietorship, startPeriod: "2025-01", id: "vat")
+    let added = [document.upsertTax(zus), document.upsertTax(vat)]
+    #expect(added == [true, true])
+    let payments = [
+        payment("z1", tax: "zus", "2025-11", amount: 100_00, due: "2025-12-22", status: .paid, paid: "2025-12-20"),
+        payment("z2", tax: "zus", "2025-12", amount: 150_00, due: "2026-01-20", status: .paid, paid: "2026-01-19"),
+        payment("z3", tax: "zus", "2026-01", amount: 200_00, due: "2026-02-20", status: .paid, paid: "2026-02-20"),
+        payment("z4", tax: "zus", "2026-02", amount: 999_00, due: "2026-03-20"),
+        payment("v1", tax: "vat", "2025-10", "2025-12", amount: 50_00, due: "2026-01-26", status: .remitted, paid: "2026-01-10"),
+        payment("v2", tax: "vat", "2026-01", "2026-03", amount: 0, due: "2026-04-27", status: .paid, paid: "2026-04-20"),
+        payment("v3", tax: "vat", "2026-04", "2026-06", amount: 300_00, due: "2026-07-27", status: .paid, paid: "2026-07-20"),
+    ]
+    for item in payments {
+        let saved = document.upsertTaxPayment(item)
+        #expect(saved)
+    }
+    let summaries = document.paidTaxSummaries()
+    #expect(summaries.map(\.year) == ["2025", "2026"])
+    #expect(summaries.map(\.totalCents) == [250_00, 500_00])
+    #expect(summaries[0].totals.map(\.taxID) == ["zus"])
+    #expect(summaries[0].totals.map(\.count) == [2])
+    #expect(summaries[1].totals.map(\.taxID) == ["zus", "vat"])
+    #expect(summaries[1].totals.map(\.cents) == [200_00, 300_00])
+}

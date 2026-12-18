@@ -141,6 +141,7 @@ struct TaxWorkspaceView: View {
                 .frame(maxWidth: .infinity, minHeight: 280)
             } else {
                 upcomingCard
+                TaxPaidSummaryCard(document: document)
                 filters
                 if years.isEmpty {
                     Text("Brak płatności dla wybranych filtrów.").foregroundStyle(.secondary)
