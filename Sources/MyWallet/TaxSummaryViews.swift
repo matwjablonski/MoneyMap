@@ -9,7 +9,10 @@ enum TaxSeriesPalette {
         (0xEE7FAC, 0xE24D8B), (0x008A17, 0x0AAC23), (0x6A4CE2, 0x9887EF), (0xEC4647, 0xEB6263),
     ]
     static let maxSeries = pairs.count
-    static let other = Color.secondary
+    /// Solid neutral for "Inne", so dimmed bars keep their contrast.
+    static let other = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? rgb(0x9C9C9C) : rgb(0x767676)
+    })
 
     static func color(at index: Int) -> Color {
         guard pairs.indices.contains(index) else { return other }
@@ -110,7 +113,7 @@ struct TaxPaidSummaryCard: View {
                             Circle().fill(series[total.taxID]?.color ?? TaxSeriesPalette.other)
                                 .frame(width: 8, height: 8)
                                 .accessibilityHidden(true)
-                            Text(document.tax(id: total.taxID)?.name ?? "Podatek").lineLimit(1)
+                            Text(series[total.taxID]?.name ?? document.tax(id: total.taxID)?.name ?? "Podatek").lineLimit(1)
                             Text(total.count == 1 ? "1 płatność" : "\(total.count) płatności")
                                 .foregroundStyle(.secondary)
                             Spacer()
