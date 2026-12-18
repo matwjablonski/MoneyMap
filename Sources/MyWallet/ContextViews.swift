@@ -109,6 +109,7 @@ struct ManageContextsView: View {
     @State private var contextPendingDeletion: FinanceContext?
     @State private var companyToEdit: FinanceContext?
     @State private var taxesContext: FinanceContext?
+    @State private var detailsContext: FinanceContext?
     var renameSession = ContextRenameSession()
 
     var body: some View {
@@ -121,6 +122,7 @@ struct ManageContextsView: View {
                     ContextRow(context: context, session: renameSession,
                                onEditShares: { companyToEdit = context },
                                onEditTaxes: { taxesContext = context },
+                               onEditDetails: { detailsContext = context },
                                onDelete: { contextPendingDeletion = context })
                     Divider()
                 }
@@ -135,6 +137,9 @@ struct ManageContextsView: View {
         }
         .sheet(item: $taxesContext) { context in
             TaxSettingsSheet(contextID: context.id)
+        }
+        .sheet(item: $detailsContext) { context in
+            CompanyDetailsSheet(context: context)
         }
         .confirmationDialog("Usunąć kontekst „\(contextPendingDeletion?.name ?? "")”?", isPresented: Binding(
             get: { contextPendingDeletion != nil },
@@ -155,16 +160,19 @@ private struct ContextRow: View {
     let session: ContextRenameSession
     let onEditShares: () -> Void
     let onEditTaxes: () -> Void
+    let onEditDetails: () -> Void
     let onDelete: () -> Void
     @State private var draft: String
     @FocusState private var editing: Bool
 
     init(context: FinanceContext, session: ContextRenameSession,
-         onEditShares: @escaping () -> Void, onEditTaxes: @escaping () -> Void, onDelete: @escaping () -> Void) {
+         onEditShares: @escaping () -> Void, onEditTaxes: @escaping () -> Void, onEditDetails: @escaping () -> Void,
+         onDelete: @escaping () -> Void) {
         self.context = context
         self.session = session
         self.onEditShares = onEditShares
         self.onEditTaxes = onEditTaxes
+        self.onEditDetails = onEditDetails
         self.onDelete = onDelete
         _draft = State(initialValue: context.name)
     }
@@ -189,6 +197,8 @@ private struct ContextRow: View {
                     Text(total == 0 ? "Udziały" : "Udziały · \(OwnershipPercentage.format(total))%")
                 }
                 .accessibilityLabel("Udziały w spółce \(context.name)")
+                Button("Dane spółki", action: onEditDetails)
+                    .accessibilityLabel("Dane spółki \(context.name) do raportu kasowego")
             }
             Button(action: onEditTaxes) {
                 let count = context.document.allTaxes.count

@@ -17,6 +17,7 @@ enum Section: String, CaseIterable, Identifiable {
     case realEstate = "Nieruchomości"
     case movables = "Majątek ruchomy"
     case cash = "Gotówka"
+    case cashReport = "Raport kasowy"
     case savings = "Oszczędności"
     case settings = "Ustawienia"
     var id: String { rawValue }
@@ -24,7 +25,7 @@ enum Section: String, CaseIterable, Identifiable {
         switch self {
         case .overview, .expenses, .income, .loans: return true
         case .netWorth, .liabilities, .taxes, .insurance, .protectionMap, .investments, .investmentIncome, .watchlist, .advice,
-             .realEstate, .movables, .cash, .savings, .settings: return false
+             .realEstate, .movables, .cash, .cashReport, .savings, .settings: return false
         }
     }
     var symbol: String {
@@ -45,6 +46,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .realEstate: return "house"
         case .movables: return "car"
         case .cash: return "banknote"
+        case .cashReport: return "tray.full"
         case .savings: return "percent"
         case .settings: return "gearshape"
         }
@@ -82,6 +84,7 @@ struct PendingIncomeDeletion {
 struct BudgetView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var section: Section = .overview
+    private var isCompany: Bool { store.file.context(id: store.activeContextID)?.kind == .limitedCompany }
     @State private var month = ""
     @State private var editedEntry: BudgetEntry?
     @State private var editedIncome: IncomeEntry?
@@ -122,7 +125,7 @@ struct BudgetView: View {
                 recoveryView
             } else {
                 NavigationSplitView {
-                    List(Section.allCases, selection: $section) { item in
+                    List(Section.allCases.filter { $0 != .cashReport || isCompany }, selection: $section) { item in
                         Label(item.rawValue, systemImage: item.symbol)
                             .tag(item)
                     }
@@ -156,7 +159,8 @@ struct BudgetView: View {
                                 case .advice: PortfolioAdviceWorkspaceView(showWatchlist: { section = .watchlist })
                                 case .realEstate: RealEstateWorkspaceView()
                                 case .movables: MovablesWorkspaceView()
-                                case .cash: CashWorkspaceView()
+                                case .cash: CashWorkspaceView(onOpenCashReport: isCompany ? { section = .cashReport } : nil)
+                                case .cashReport: CashReportWorkspaceView()
                                 case .savings: SavingsWorkspaceView()
                                 case .settings: FamilySettingsView()
                                 }
@@ -165,6 +169,9 @@ struct BudgetView: View {
                         }
                     }
                     .background(Color(nsColor: .windowBackgroundColor))
+                }
+                .onChange(of: store.activeContextID) { _, _ in
+                    if section == .cashReport && !isCompany { section = .overview }
                 }
                 .sheet(item: $editedEntry) { entry in
                     EntryEditor(entry: entry, month: selectedMonth, categories: document.categories) { updated in
