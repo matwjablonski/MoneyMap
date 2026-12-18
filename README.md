@@ -23,6 +23,10 @@ In **Ustawienia → Miejsce przechowywania danych**, choose a folder in iCloud D
 
 The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which now uses file format 2 and cannot be opened by older versions of the app. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.
 
+## Taxes
+
+The **Podatki** section records the taxes and contributions each context pays (for example PIT, CIT, VAT, ZUS or property tax), each with its own frequency and due-date rule. Default deadlines follow Polish rules, and a deadline on a Saturday, Sunday or public holiday moves to the next business day; both can be changed in the tax settings (in Podatki or **Ustawienia → Konteksty**). Amounts are entered by hand or imported from a tax spreadsheet (CSV); Money Map does not calculate taxes. Each payment appears in **Wydatki** in the month of its due date, and marking it paid in either place updates both. Saving taxes upgrades `budget.json` to file format 5, which older versions of the app cannot open; the app first keeps the previous file as `budget-before-taxes.json` in the local backup folder.
+
 ## Repository contents
 
 - `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
