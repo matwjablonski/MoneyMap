@@ -11,4 +11,10 @@ extension BudgetStore {
         save()
         return !hasPendingSave
     }
+
+    func unmarkTaxPaymentPaid(entryID: String, in month: String) {
+        if document.unmarkPlannedTaxPaymentPaid(entryID: entryID, in: month) {
+            save()
+        }
+    }
 }
