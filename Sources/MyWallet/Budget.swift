@@ -61,6 +61,7 @@ struct BudgetDocument: Codable {
     var householdLiabilities: [HouseholdLiability]? = nil
     var cashPositions: [CashPosition]? = nil
     var cashQuotes: [CashQuote]? = nil
+    var cashReports: [CashReport]? = nil
     var investmentIncomeEntries: [InvestmentIncome]? = nil
     var brokerCashAccounts: [BrokerCashAccount]? = nil
     var didImportInvestmentIncome: Bool? = nil
