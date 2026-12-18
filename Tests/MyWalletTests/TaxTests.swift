@@ -61,3 +61,99 @@ import Testing
     #expect(property.dueDate(for: TaxPeriod(start: "2026-02", end: "2026-02")) == "2026-02-16")
     #expect(TaxObligation.make(kind: .other, contextKind: .personal, startPeriod: "2026-01", name: "Opłata").name == "Opłata")
 }
+
+private func taxDocument() -> BudgetDocument {
+    MoneyMapFile.emptyDocument(month: "2026-12")
+}
+
+private func payment(_ id: String, tax: String, _ start: String, _ end: String? = nil, amount: Int = 10_000,
+                     due: String = "2026-12-21", status: TaxPaymentStatus = .due, paid: String? = nil) -> TaxPayment {
+    TaxPayment(id: id, taxID: tax, periodStart: start, periodEnd: end ?? start, amountCents: amount,
+               dueDate: due, status: status, paidDate: paid)
+}
+
+@Test func taxPaymentsRejectOverlapAndKeepHistoryAcrossFrequencyChange() {
+    var document = taxDocument()
+    var vat = TaxObligation.make(kind: .vat, contextKind: .soleProprietorship, startPeriod: "2026-01", id: "vat")
+    let r1 = document.upsertTax(vat)
+    #expect(r1)
+    let r2 = document.upsertTaxPayment(payment("p1", tax: "vat", "2026-01", due: "2026-02-25"))
+    #expect(r2)
+    let r3 = document.upsertTaxPayment(payment("p2", tax: "vat", "2026-02", due: "2026-03-25"))
+    #expect(r3)
+    let before = document.allTaxPayments
+    vat.frequency = .quarterly
+    let r4 = document.upsertTax(vat)
+    #expect(r4)
+    let r5 = document.upsertTaxPayment(payment("q1", tax: "vat", "2026-01", "2026-03", due: "2026-04-27"))
+    #expect(!r5)
+    let r6 = document.upsertTaxPayment(payment("q2", tax: "vat", "2026-04", "2026-06", due: "2026-07-27"))
+    #expect(r6)
+    #expect(Array(document.allTaxPayments.prefix(2)) == before)
+    #expect(document.allTaxPayments.last?.period.title == "II kw. 2026")
+}
+
+@Test func taxValidationRejectsBrokenData() {
+    var document = taxDocument()
+    let r7 = document.upsertTax(TaxObligation.make(kind: .zus, contextKind: .soleProprietorship,
+                                                   startPeriod: "2026-01", id: "zus"))
+    #expect(r7)
+    let r8 = document.upsertTaxPayment(payment("x", tax: "missing", "2026-01"))
+    #expect(!r8)
+    let r9 = document.upsertTaxPayment(payment("x", tax: "zus", "2026-03", "2026-02"))
+    #expect(!r9)
+    let r10 = document.upsertTaxPayment(payment("x", tax: "zus", "2026-01", amount: -1))
+    #expect(!r10)
+    let r11 = document.upsertTaxPayment(payment("x", tax: "zus", "2026-01", due: "2026-02-30"))
+    #expect(!r11)
+    let r12 = document.upsertTaxPayment(payment("x", tax: "zus", "2026-01", paid: "2026-02-10"))
+    #expect(!r12)
+    let r13 = document.upsertTaxPayment(payment("x", tax: "zus", "2026-01", status: .paid, paid: "2026-02-10"))
+    #expect(r13)
+    var other = TaxObligation.make(kind: .other, contextKind: .personal, startPeriod: "2026-01", id: "o")
+    other.name = "  "
+    let r14 = document.upsertTax(other)
+    #expect(!r14)
+    var badEnd = TaxObligation.make(kind: .vat, contextKind: .personal, startPeriod: "2026-05", id: "v")
+    badEnd.endPeriod = "2026-04"
+    let r15 = document.upsertTax(badEnd)
+    #expect(!r15)
+    #expect(document.hasValidTaxes)
+}
+
+@Test func removingATaxRemovesItsPayments() {
+    var document = taxDocument()
+    let r16 = document.upsertTax(TaxObligation.make(kind: .zus, contextKind: .soleProprietorship,
+                                                   startPeriod: "2026-01", id: "zus"))
+    #expect(r16)
+    let r17 = document.upsertTax(TaxObligation.make(kind: .vat, contextKind: .soleProprietorship,
+                                                   startPeriod: "2026-01", id: "vat"))
+    #expect(r17)
+    let r18 = document.upsertTaxPayment(payment("z", tax: "zus", "2026-01"))
+    #expect(r18)
+    let r19 = document.upsertTaxPayment(payment("v", tax: "vat", "2026-01"))
+    #expect(r19)
+    let r20 = document.removeTax(id: "zus")
+    #expect(r20)
+    #expect(document.allTaxes.map(\.id) == ["vat"])
+    #expect(document.allTaxPayments.map(\.id) == ["v"])
+    let r21 = document.removeTax(id: "zus")
+    #expect(!r21)
+}
+
+@Test func missingPeriodsStartAfterTheLatestPayment() {
+    var document = taxDocument()
+    let zus = TaxObligation.make(kind: .zus, contextKind: .soleProprietorship, startPeriod: "2026-01", id: "zus")
+    let r22 = document.upsertTax(zus)
+    #expect(r22)
+    for month in 1...10 {
+        let period = String(format: "2026-%02d", month)
+        let r23 = document.upsertTaxPayment(payment("p\(month)", tax: "zus", period,
+                                                  due: zus.dueDate(for: TaxPeriod(start: period, end: period))))
+        #expect(r23)
+    }
+    let missing = document.missingTaxPeriods(asOf: "2026-12-18")
+    #expect(missing.map(\.period.start) == ["2026-11", "2026-12"])
+    #expect(missing.map(\.dueDate) == ["2026-12-21", "2027-01-20"])
+    #expect(missing.allSatisfy { $0.taxID == "zus" })
+}

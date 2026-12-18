@@ -48,7 +48,8 @@ enum MoneyMapFileError: LocalizedError, Equatable {
 struct MoneyMapFile: Codable {
     static let companySharesFormatVersion = 3
     static let companyValuationFormatVersion = 4
-    static let currentFormatVersion = companyValuationFormatVersion
+    static let taxesFormatVersion = 5
+    static let currentFormatVersion = taxesFormatVersion
 
     var formatVersion: Int
     var contexts: [FinanceContext]
@@ -75,6 +76,9 @@ struct MoneyMapFile: Codable {
               file.contexts.first(where: { $0.id == FinanceContext.personalID })?.kind == .personal
         else { throw MoneyMapFileError.invalidContexts }
         guard file.contexts.allSatisfy({ context in
+            if context.document.taxes != nil || context.document.taxPayments != nil {
+                guard version >= Self.taxesFormatVersion, context.document.hasValidTaxes else { return false }
+            }
             if let valuation = context.companyValuation {
                 guard version >= Self.companyValuationFormatVersion,
                       context.kind == .limitedCompany, valuation.isValid else { return false }
@@ -134,6 +138,15 @@ struct MoneyMapFile: Codable {
             formatVersion = max(formatVersion, Self.companyValuationFormatVersion)
         }
         contexts[index].companyValuation = valuation
+        return true
+    }
+
+    /// Changes the tax data of one context; refuses (and changes nothing) when the result is invalid.
+    /// Saving any tax raises the file to format 5.
+    mutating func updateTaxes(contextID: String, _ change: (inout BudgetDocument) -> Bool) -> Bool {
+        guard var document = self[document: contextID], change(&document), document.hasValidTaxes else { return false }
+        self[document: contextID] = document
+        if document.hasTaxData { formatVersion = max(formatVersion, Self.taxesFormatVersion) }
         return true
     }
 

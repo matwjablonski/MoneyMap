@@ -208,3 +208,126 @@ struct TaxPayment: Identifiable, Codable, Equatable {
 
     var period: TaxPeriod { TaxPeriod(start: periodStart, end: periodEnd) }
 }
+
+/// A period that has no recorded payment yet but is already due or due by the end of next month.
+struct TaxPeriodDue: Identifiable, Equatable {
+    var taxID: String
+    var period: TaxPeriod
+    var dueDate: String
+
+    var id: String { "\(taxID):\(period.start)" }
+}
+
+extension BudgetDocument {
+    var allTaxes: [TaxObligation] { taxes ?? [] }
+    var allTaxPayments: [TaxPayment] { taxPayments ?? [] }
+    var hasTaxData: Bool { !allTaxes.isEmpty || !allTaxPayments.isEmpty }
+
+    func tax(id: String) -> TaxObligation? { allTaxes.first { $0.id == id } }
+
+    func taxPayments(for taxID: String) -> [TaxPayment] {
+        allTaxPayments.filter { $0.taxID == taxID }.sorted { $0.periodStart < $1.periodStart }
+    }
+
+    var hasValidTaxes: Bool {
+        let taxes = allTaxes, payments = allTaxPayments
+        guard Set(taxes.map(\.id)).count == taxes.count,
+              Set(payments.map(\.id)).count == payments.count,
+              taxes.allSatisfy(\.isValid) else { return false }
+        let taxIDs = Set(taxes.map(\.id))
+        guard payments.allSatisfy({ taxIDs.contains($0.taxID) && $0.isValid }) else { return false }
+        for (_, group) in Dictionary(grouping: payments, by: \.taxID) {
+            let sorted = group.sorted { $0.periodStart < $1.periodStart }
+            for (left, right) in zip(sorted, sorted.dropFirst()) where right.periodStart <= left.periodEnd {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Applies `change` only when the result keeps the tax data valid.
+    private mutating func changeTaxData(_ change: (inout BudgetDocument) -> Bool) -> Bool {
+        var candidate = self
+        guard change(&candidate), candidate.hasValidTaxes else { return false }
+        self = candidate
+        return true
+    }
+
+    @discardableResult
+    mutating func upsertTax(_ tax: TaxObligation) -> Bool {
+        changeTaxData { document in
+            var taxes = document.allTaxes
+            if let index = taxes.firstIndex(where: { $0.id == tax.id }) { taxes[index] = tax } else { taxes.append(tax) }
+            document.taxes = taxes
+            return true
+        }
+    }
+
+    @discardableResult
+    mutating func removeTax(id: String) -> Bool {
+        guard tax(id: id) != nil else { return false }
+        taxes = allTaxes.filter { $0.id != id }
+        taxPayments = allTaxPayments.filter { $0.taxID != id }
+        return true
+    }
+
+    @discardableResult
+    mutating func upsertTaxPayment(_ payment: TaxPayment) -> Bool {
+        changeTaxData { document in
+            var payments = document.allTaxPayments
+            if let index = payments.firstIndex(where: { $0.id == payment.id }) {
+                payments[index] = payment
+            } else {
+                payments.append(payment)
+            }
+            document.taxPayments = payments
+            return true
+        }
+    }
+
+    @discardableResult
+    mutating func removeTaxPayment(id: String) -> Bool {
+        guard allTaxPayments.contains(where: { $0.id == id }) else { return false }
+        taxPayments = allTaxPayments.filter { $0.id != id }
+        return true
+    }
+
+    /// Periods after each tax's latest payment (or from its start) whose due date falls
+    /// no later than the end of the month after `today`.
+    func missingTaxPeriods(asOf today: String) -> [TaxPeriodDue] {
+        guard let nextMonth = TaxMonth.adding(1, to: String(today.prefix(7))) else { return [] }
+        return allTaxes.flatMap { tax -> [TaxPeriodDue] in
+            let latestEnd = taxPayments(for: tax.id).map(\.periodEnd).max()
+            let from = latestEnd.flatMap { TaxMonth.adding(1, to: $0) } ?? tax.startPeriod
+            let through = min(tax.endPeriod ?? nextMonth, nextMonth)
+            return tax.periods(from: from, through: through)
+                .filter { $0.start >= from }
+                .map { TaxPeriodDue(taxID: tax.id, period: $0, dueDate: tax.dueDate(for: $0)) }
+                .filter { String($0.dueDate.prefix(7)) <= nextMonth }
+        }.sorted { $0.dueDate == $1.dueDate ? $0.taxID < $1.taxID : $0.dueDate < $1.dueDate }
+    }
+}
+
+extension TaxObligation {
+    var isValid: Bool {
+        guard TaxMonth.isValid(startPeriod), endPeriod.map({ TaxMonth.isValid($0) && $0 >= startPeriod }) ?? true,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (0...31).contains(dueRule.day), (0...12).contains(dueRule.monthsAfterPeriodEnd) else { return false }
+        if frequency == .installments {
+            guard let dates = dueRule.installmentDates, !dates.isEmpty,
+                  Set(dates.map { $0.prefix(2) }).count == dates.count,
+                  dates.allSatisfy({ $0.count == 5 && PropertyPeriod.isValid("2024-\($0)") }) else { return false }
+        } else if dueRule.installmentDates != nil {
+            return false
+        }
+        return true
+    }
+}
+
+extension TaxPayment {
+    var isValid: Bool {
+        TaxMonth.isValid(periodStart) && TaxMonth.isValid(periodEnd) && periodStart <= periodEnd &&
+            amountCents >= 0 && TaxCalendar.date(dueDate) != nil &&
+            (paidDate == nil || (status == .paid && TaxCalendar.date(paidDate!) != nil))
+    }
+}

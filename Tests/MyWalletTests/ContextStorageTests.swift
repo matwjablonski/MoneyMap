@@ -126,7 +126,7 @@ private func temporaryRoot() -> URL {
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let url = root.appendingPathComponent("budget.json")
-    let newer = Data(#"{"formatVersion":5,"contexts":[]}"#.utf8)
+    let newer = Data(#"{"formatVersion":6,"contexts":[]}"#.utf8)
     try newer.write(to: url)
 
     let store = BudgetStore(fileURL: url)
@@ -248,4 +248,71 @@ private func temporaryRoot() -> URL {
     await store.waitForRemoteSaves()
     #expect(try decodedFile(Data(contentsOf: remote)).context(id: id)?.companyValuation == nil)
     #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-company-valuation.json")) == beforeValuation)
+}
+
+@Test func taxesRaiseTheFormatToFiveAndRoundTrip() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let newID = file.addContext(name: "JDG", kind: .soleProprietorship, month: "2026-12")
+    let id = try #require(newID)
+    let zus = TaxObligation.make(kind: .zus, contextKind: .soleProprietorship, startPeriod: "2026-01", id: "zus")
+    #expect(file.formatVersion == 2)
+    let unchanged = file.updateTaxes(contextID: id) { _ in false }
+    #expect(!unchanged)
+    #expect(file.formatVersion == 2)
+    let added = file.updateTaxes(contextID: id) { $0.upsertTax(zus) }
+    #expect(added)
+    #expect(file.formatVersion == MoneyMapFile.taxesFormatVersion)
+    #expect(MoneyMapFile.taxesFormatVersion == 5)
+
+    let decoded = try MoneyMapFile.decode(from: JSONEncoder().encode(file)).file
+    #expect(decoded[document: id]?.allTaxes == [zus])
+    #expect(decoded.personal.allTaxes.isEmpty)
+}
+
+@Test func invalidTaxChangesAreRejectedByTheFile() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let payment = TaxPayment(id: "p", taxID: "missing", periodStart: "2026-01", periodEnd: "2026-01",
+                             amountCents: 1, dueDate: "2026-02-20", status: .due)
+    let accepted = file.updateTaxes(contextID: FinanceContext.personalID) { document in
+        document.taxPayments = [payment]
+        return true
+    }
+    #expect(!accepted)
+    #expect(file.personal.allTaxPayments.isEmpty)
+    #expect(file.formatVersion == 2)
+}
+
+@Test func taxesInAnOlderFormatAreRejected() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    file.formatVersion = MoneyMapFile.companyValuationFormatVersion
+    var personal = file.personal
+    personal.taxes = [TaxObligation.make(kind: .pitAnnual, contextKind: .personal, startPeriod: "2025-01")]
+    file.personal = personal
+    #expect(throws: MoneyMapFileError.invalidContexts) {
+        try MoneyMapFile.decode(from: JSONEncoder().encode(file))
+    }
+}
+
+@Test @MainActor func taxesUpgradeKeepsPreviousCloudFileInLocalBackup() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let backups = root.appendingPathComponent("backups", isDirectory: true)
+    let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+    let remote = cloud.appendingPathComponent("budget.json")
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    try JSONEncoder().encode(MoneyMapFile(personal: contextSample(reserve: 100))).write(to: remote)
+    let store = BudgetStore(scopedFolder: ScopedBudgetFolder(url: cloud), localBackupDirectory: backups,
+                            localBudgetURL: root.appendingPathComponent("local.json"))
+    await store.waitForSelectedBudgetLoad()
+    await store.waitForRemoteSaves()
+    let previous = try Data(contentsOf: remote)
+
+    let tax = TaxObligation.make(kind: .pitAnnual, contextKind: .personal, startPeriod: "2025-01", id: "pit")
+    let saved0 = store.changeTaxes { $0.upsertTax(tax) }
+    #expect(saved0)
+    await store.waitForRemoteSaves()
+    let saved = try decodedFile(Data(contentsOf: remote))
+    #expect(saved.formatVersion == 5)
+    #expect(saved.personal.allTaxes == [tax])
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-taxes.json")) == previous)
 }
