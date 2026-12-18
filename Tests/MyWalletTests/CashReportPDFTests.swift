@@ -52,3 +52,26 @@ private let pdfCompany = CompanyDetails(legalName: "Przykład Sp. z o.o.", addre
         #expect(text.contains("Razem obroty") == (index == 2))
     }
 }
+
+@Test @MainActor func longTextIsWrappedNotCut() throws {
+    var document = MoneyMapFile.emptyDocument(month: "2026-12")
+    let added = document.addCashReport(month: "2026-11", openingBalanceCents: 100_00)
+    #expect(added)
+    let counterparty = "Przedsiębiorstwo Handlowo-Usługowe Kowalski Sp. z o.o."
+    let description = "Zakup materiałów biurowych i środków czystości do biura w Warszawie"
+    for index in 0..<40 {
+        let saved = document.upsertCashReportEntry(CashReportEntry(
+            id: "e\(index)", date: "2026-11-16", documentNumber: "FA/2026/\(index)", counterparty: counterparty,
+            description: description, costType: "Materiały biurowe i środki czystości", incomeCents: 0,
+            expenseCents: 1_00), month: "2026-11")
+        #expect(saved)
+    }
+    let summary = try #require(document.cashReportSummary(month: "2026-11"))
+    let pdf = try #require(PDFDocument(data: CashReportPDF.data(summary: summary, company: nil, companyName: "Spółka")))
+    let text = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
+        .replacingOccurrences(of: "\n", with: " ")
+    #expect(text.contains("Kowalski Sp. z o.o."))
+    #expect(text.contains("do biura w Warszawie"))
+    for index in 0..<40 { #expect(text.contains("FA/2026/\(index) ")) }
+    #expect(pdf.page(at: pdf.pageCount - 1)?.string?.contains("Razem obroty") == true)
+}

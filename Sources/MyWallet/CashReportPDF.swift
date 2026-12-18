@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -29,25 +30,45 @@ enum CashReportFormat {
 /// Renders a cash report as an A4 landscape PDF for the accountant.
 @MainActor
 enum CashReportPDF {
-    static let rowsPerPage = 25
-    /// Rows that still fit on the page that also carries the summary.
-    static let rowsOnSummaryPage = rowsPerPage - 6
     static let pageSize = CGSize(width: 842, height: 595)
+    /// Height left for table rows on a page, after margins, title, header, column titles and page number.
+    static let rowSpace: CGFloat = 595 - 44 - 26 - 66 - 15 - 18
+    static let carriedOverHeight: CGFloat = 15
+    static let summaryHeight: CGFloat = 6 + 4 * 15
 
     static func fileName(for report: CashReport) -> String {
         "Raport kasowy \(report.month.suffix(2))-\(report.month.prefix(4)).pdf"
     }
 
-    /// Rows split into pages: full pages first, the last one leaves room for the summary.
+    /// Height of a row whose longest cell wraps to as many lines as it needs.
+    static func rowHeight(_ row: CashReportRow) -> CGFloat {
+        let entry = row.entry
+        let texts = [(entry.documentNumber, 2), (entry.counterparty, 3), (entry.description, 4), (entry.costType, 5)]
+        let font = NSFont.systemFont(ofSize: 8)
+        let tallest = texts.map { text, column -> CGFloat in
+            guard !text.isEmpty else { return 0 }
+            return NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
+                with: CGSize(width: PDFColumns.widths[column] - 6, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+        }.max() ?? 0
+        return max(15, ceil(tallest) + 5)
+    }
+
+    /// Rows split into pages by their measured height; the summary goes on the last page,
+    /// or on a page of its own when it does not fit after the last rows.
     static func pages(_ rows: [CashReportRow]) -> [[CashReportRow]] {
-        var remaining = rows[...]
-        var pages: [[CashReportRow]] = []
-        while remaining.count > rowsOnSummaryPage {
-            let take = min(rowsPerPage, remaining.count)
-            pages.append(Array(remaining.prefix(take)))
-            remaining = remaining.dropFirst(take)
+        var pages: [[CashReportRow]] = [[]]
+        var used = carriedOverHeight
+        for row in rows {
+            let height = rowHeight(row)
+            if used + height > rowSpace, !pages[pages.count - 1].isEmpty {
+                pages.append([])
+                used = 0
+            }
+            pages[pages.count - 1].append(row)
+            used += height
         }
-        pages.append(Array(remaining))
+        if used + summaryHeight > rowSpace { pages.append([]) }
         return pages
     }
 
@@ -144,7 +165,7 @@ private struct CashReportPDFPage: View {
     }
 
     private var columnHeader: some View {
-        cells(PDFColumns.titles.map { ($0, false) }, bold: true)
+        cells(height: 15, PDFColumns.titles.map { ($0, false) }, bold: true)
             .background(PDFColumns.shade)
     }
 
@@ -163,7 +184,7 @@ private struct CashReportPDFPage: View {
 
     private func entryRow(_ row: CashReportRow) -> some View {
         let entry = row.entry
-        return cells([
+        return cells(height: CashReportPDF.rowHeight(row), [
             ("\(row.lp)", true), (CashReportFormat.date(entry.date), false), (entry.documentNumber, false),
             (entry.counterparty, false), (entry.description, false), (entry.costType, false),
             (entry.incomeCents > 0 ? CashReportFormat.amount(entry.incomeCents) : "", true),
@@ -199,14 +220,23 @@ private struct CashReportPDFPage: View {
         .frame(height: 15)
     }
 
-    private func cells(_ values: [(String, Bool)], bold: Bool) -> some View {
+    private func cells(height: CGFloat, _ values: [(String, Bool)], bold: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                cell(value.0, width: PDFColumns.widths[index], trailing: value.1)
+                Text(value.0)
+                    .lineLimit(bold ? 1 : nil)
+                    .minimumScaleFactor(bold ? 0.7 : 1)
+                    .fixedSize(horizontal: false, vertical: !bold)
+                    .multilineTextAlignment(value.1 ? .trailing : .leading)
+                    .padding(.horizontal, 3)
+                    .padding(.top, 2.5)
+                    .frame(width: PDFColumns.widths[index], height: height,
+                           alignment: value.1 ? .topTrailing : .topLeading)
+                    .border(PDFColumns.line, width: 0.5)
             }
         }
         .font(.system(size: 8, weight: bold ? .bold : .regular))
-        .frame(height: 15)
+        .frame(height: height)
     }
 
     private func cell(_ text: String, width: CGFloat, trailing: Bool) -> some View {
