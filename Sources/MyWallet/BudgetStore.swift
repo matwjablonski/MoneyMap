@@ -550,7 +550,8 @@ final class BudgetStore: ObservableObject {
         let migrations = [
             (MoneyMapFile.companySharesFormatVersion, "budget-before-company-shares"),
             (MoneyMapFile.companyValuationFormatVersion, "budget-before-company-valuation"),
-            (MoneyMapFile.taxesFormatVersion, "budget-before-taxes")
+            (MoneyMapFile.taxesFormatVersion, "budget-before-taxes"),
+            (MoneyMapFile.cashReportFormatVersion, "budget-before-cash-report")
         ]
         return migrations.compactMap { version, name in
             previousVersion < version && snapshot.formatVersion >= version ? name : nil

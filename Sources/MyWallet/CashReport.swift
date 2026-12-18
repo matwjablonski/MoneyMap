@@ -1,5 +1,18 @@
 import Foundation
 
+/// Header data of a limited company printed on its cash report.
+struct CompanyDetails: Codable, Equatable {
+    var legalName: String
+    var address: String
+    var taxID: String
+
+    var isValid: Bool {
+        let digits = taxID.filter { $0 != " " && $0 != "-" }
+        return !legalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (digits.isEmpty || (digits.count == 10 && digits.allSatisfy(\.isNumber)))
+    }
+}
+
 /// One cash operation of a company's cash report: exactly one of income or expense is positive.
 struct CashReportEntry: Codable, Equatable, Identifiable {
     var id: String

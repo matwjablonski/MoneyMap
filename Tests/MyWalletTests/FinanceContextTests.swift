@@ -47,8 +47,8 @@ private func sortedEncoder() -> JSONEncoder {
 }
 
 @Test func newerFormatIsRejected() {
-    let data = Data(#"{"formatVersion":6,"contexts":[]}"#.utf8)
-    #expect(throws: MoneyMapFileError.unsupportedFormat(6)) {
+    let data = Data(#"{"formatVersion":7,"contexts":[]}"#.utf8)
+    #expect(throws: MoneyMapFileError.unsupportedFormat(7)) {
         try MoneyMapFile.decode(from: data)
     }
 }

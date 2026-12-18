@@ -29,6 +29,7 @@ struct FinanceContext: Identifiable, Codable {
     var document: BudgetDocument
     var companyShares: [OwnershipShare]? = nil
     var companyValuation: CompanyValuation? = nil
+    var companyDetails: CompanyDetails? = nil
 }
 
 enum MoneyMapFileError: LocalizedError, Equatable {
@@ -49,7 +50,8 @@ struct MoneyMapFile: Codable {
     static let companySharesFormatVersion = 3
     static let companyValuationFormatVersion = 4
     static let taxesFormatVersion = 5
-    static let currentFormatVersion = taxesFormatVersion
+    static let cashReportFormatVersion = 6
+    static let currentFormatVersion = cashReportFormatVersion
 
     var formatVersion: Int
     var contexts: [FinanceContext]
@@ -78,6 +80,10 @@ struct MoneyMapFile: Codable {
         guard file.contexts.allSatisfy({ context in
             if context.document.taxes != nil || context.document.taxPayments != nil {
                 guard version >= Self.taxesFormatVersion, context.document.hasValidTaxes else { return false }
+            }
+            if context.document.cashReports != nil || context.companyDetails != nil {
+                guard version >= Self.cashReportFormatVersion, context.kind == .limitedCompany,
+                      context.document.hasValidCashReports, context.companyDetails?.isValid ?? true else { return false }
             }
             if let valuation = context.companyValuation {
                 guard version >= Self.companyValuationFormatVersion,
@@ -147,6 +153,25 @@ struct MoneyMapFile: Codable {
         guard var document = self[document: contextID], change(&document), document.hasValidTaxes else { return false }
         self[document: contextID] = document
         if document.hasTaxData { formatVersion = max(formatVersion, Self.taxesFormatVersion) }
+        return true
+    }
+
+    /// Changes the cash reports of a limited company; refuses (and changes nothing) for other contexts
+    /// or an invalid result. Saving any report raises the file to format 6.
+    mutating func updateCashReports(contextID: String, _ change: (inout BudgetDocument) -> Bool) -> Bool {
+        guard context(id: contextID)?.kind == .limitedCompany, var document = self[document: contextID],
+              change(&document), document.hasValidCashReports else { return false }
+        self[document: contextID] = document
+        if document.cashReports != nil { formatVersion = max(formatVersion, Self.cashReportFormatVersion) }
+        return true
+    }
+
+    /// Sets the header data of a limited company used in its cash report.
+    mutating func setCompanyDetails(_ details: CompanyDetails, contextID: String) -> Bool {
+        guard details.isValid, let index = contexts.firstIndex(where: { $0.id == contextID }),
+              contexts[index].kind == .limitedCompany else { return false }
+        contexts[index].companyDetails = details
+        formatVersion = max(formatVersion, Self.cashReportFormatVersion)
         return true
     }
 

@@ -126,7 +126,7 @@ private func temporaryRoot() -> URL {
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let url = root.appendingPathComponent("budget.json")
-    let newer = Data(#"{"formatVersion":6,"contexts":[]}"#.utf8)
+    let newer = Data(#"{"formatVersion":7,"contexts":[]}"#.utf8)
     try newer.write(to: url)
 
     let store = BudgetStore(fileURL: url)
@@ -315,4 +315,95 @@ private func temporaryRoot() -> URL {
     #expect(saved.formatVersion == 5)
     #expect(saved.personal.allTaxes == [tax])
     #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-taxes.json")) == previous)
+}
+
+@Test func cashReportsRaiseTheFormatToSixAndRoundTrip() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let added1 = file.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let id = try #require(added1)
+    let unchanged = file.updateCashReports(contextID: id) { _ in false }
+    #expect(!unchanged)
+    #expect(file.formatVersion == 2)
+    let added = file.updateCashReports(contextID: id) { $0.addCashReport(month: "2026-11", openingBalanceCents: 100_00) }
+    #expect(added)
+    #expect(file.formatVersion == MoneyMapFile.cashReportFormatVersion)
+    #expect(MoneyMapFile.cashReportFormatVersion == 6)
+    let decoded = try MoneyMapFile.decode(from: JSONEncoder().encode(file)).file
+    #expect(decoded[document: id]?.allCashReports.map(\.month) == ["2026-11"])
+}
+
+@Test func cashReportsOutsideACompanyAreRejected() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let added2 = file.addContext(name: "JDG", kind: .soleProprietorship, month: "2026-12")
+    let id = try #require(added2)
+    let added = file.updateCashReports(contextID: id) { $0.addCashReport(month: "2026-11", openingBalanceCents: 0) }
+    #expect(!added)
+    #expect(file[document: id]?.allCashReports.isEmpty == true)
+    file.formatVersion = MoneyMapFile.cashReportFormatVersion
+    var document = try #require(file[document: id])
+    document.cashReports = [CashReport(month: "2026-11", openingBalanceCents: 0, entries: [])]
+    file[document: id] = document
+    #expect(throws: MoneyMapFileError.invalidContexts) {
+        try MoneyMapFile.decode(from: JSONEncoder().encode(file))
+    }
+}
+
+@Test func cashReportsInAnOlderFormatAreRejected() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let added3 = file.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let id = try #require(added3)
+    let added = file.updateCashReports(contextID: id) { $0.addCashReport(month: "2026-11", openingBalanceCents: 0) }
+    #expect(added)
+    file.formatVersion = MoneyMapFile.taxesFormatVersion
+    #expect(throws: MoneyMapFileError.invalidContexts) {
+        try MoneyMapFile.decode(from: JSONEncoder().encode(file))
+    }
+}
+
+@Test func companyDetailsRoundTripAndRequireACompany() throws {
+    var file = MoneyMapFile(personal: contextSample(reserve: 100))
+    let added4 = file.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let company = try #require(added4)
+    let added5 = file.addContext(name: "JDG", kind: .soleProprietorship, month: "2026-12")
+    let sole = try #require(added5)
+    let details = CompanyDetails(legalName: "Przykład Sp. z o.o.", address: "ul. Testowa 1, Warszawa", taxID: "123-456-78-90")
+    let r7 = file.setCompanyDetails(details, contextID: sole)
+    #expect(!r7)
+    let r8 = file.setCompanyDetails(CompanyDetails(legalName: " ", address: "", taxID: ""), contextID: company)
+    #expect(!r8)
+    let r9 = file.setCompanyDetails(CompanyDetails(legalName: "A", address: "", taxID: "12345"), contextID: company)
+    #expect(!r9)
+    #expect(file.formatVersion == 2)
+    let r10 = file.setCompanyDetails(details, contextID: company)
+    #expect(r10)
+    #expect(file.formatVersion == 6)
+    let decoded = try MoneyMapFile.decode(from: JSONEncoder().encode(file)).file
+    #expect(decoded.context(id: company)?.companyDetails == details)
+    #expect(decoded.context(id: sole)?.companyDetails == nil)
+}
+
+@Test @MainActor func cashReportUpgradeKeepsPreviousFileInLocalBackup() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let backups = root.appendingPathComponent("backups", isDirectory: true)
+    let cloud = root.appendingPathComponent("cloud", isDirectory: true)
+    let remote = cloud.appendingPathComponent("budget.json")
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+    var initial = MoneyMapFile(personal: contextSample(reserve: 100))
+    let added6 = initial.addContext(name: "Spółka", kind: .limitedCompany, month: "2026-12")
+    let id = try #require(added6)
+    try JSONEncoder().encode(initial).write(to: remote)
+    let store = BudgetStore(scopedFolder: ScopedBudgetFolder(url: cloud), localBackupDirectory: backups,
+                            localBudgetURL: root.appendingPathComponent("local.json"))
+    await store.waitForSelectedBudgetLoad()
+    await store.waitForRemoteSaves()
+    let previous = try Data(contentsOf: remote)
+
+    let saved0 = store.changeCashReports(contextID: id) { $0.addCashReport(month: "2026-11", openingBalanceCents: 5_00) }
+    #expect(saved0)
+    await store.waitForRemoteSaves()
+    let saved = try decodedFile(Data(contentsOf: remote))
+    #expect(saved.formatVersion == 6)
+    #expect(saved[document: id]?.allCashReports.count == 1)
+    #expect(try Data(contentsOf: backups.appendingPathComponent("budget-before-cash-report.json")) == previous)
 }
