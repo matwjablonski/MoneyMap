@@ -108,6 +108,7 @@ struct ManageContextsView: View {
     @EnvironmentObject private var store: BudgetStore
     @State private var contextPendingDeletion: FinanceContext?
     @State private var companyToEdit: FinanceContext?
+    @State private var taxesContext: FinanceContext?
     var renameSession = ContextRenameSession()
 
     var body: some View {
@@ -119,6 +120,7 @@ struct ManageContextsView: View {
                 ForEach(store.contexts) { context in
                     ContextRow(context: context, session: renameSession,
                                onEditShares: { companyToEdit = context },
+                               onEditTaxes: { taxesContext = context },
                                onDelete: { contextPendingDeletion = context })
                     Divider()
                 }
@@ -130,6 +132,9 @@ struct ManageContextsView: View {
         .disabled(!store.canChangeContexts)
         .sheet(item: $companyToEdit) { company in
             CompanySharesSheet(company: company)
+        }
+        .sheet(item: $taxesContext) { context in
+            TaxSettingsSheet(contextID: context.id)
         }
         .confirmationDialog("Usunąć kontekst „\(contextPendingDeletion?.name ?? "")”?", isPresented: Binding(
             get: { contextPendingDeletion != nil },
@@ -149,15 +154,17 @@ private struct ContextRow: View {
     let context: FinanceContext
     let session: ContextRenameSession
     let onEditShares: () -> Void
+    let onEditTaxes: () -> Void
     let onDelete: () -> Void
     @State private var draft: String
     @FocusState private var editing: Bool
 
     init(context: FinanceContext, session: ContextRenameSession,
-         onEditShares: @escaping () -> Void, onDelete: @escaping () -> Void) {
+         onEditShares: @escaping () -> Void, onEditTaxes: @escaping () -> Void, onDelete: @escaping () -> Void) {
         self.context = context
         self.session = session
         self.onEditShares = onEditShares
+        self.onEditTaxes = onEditTaxes
         self.onDelete = onDelete
         _draft = State(initialValue: context.name)
     }
@@ -183,6 +190,11 @@ private struct ContextRow: View {
                 }
                 .accessibilityLabel("Udziały w spółce \(context.name)")
             }
+            Button(action: onEditTaxes) {
+                let count = context.document.allTaxes.count
+                Text(count == 0 ? "Podatki" : "Podatki · \(count)")
+            }
+            .accessibilityLabel("Podatki kontekstu \(context.name)")
             if context.id != FinanceContext.personalID {
                 Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
                     .help("Usuń kontekst")

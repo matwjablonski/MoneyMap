@@ -7,6 +7,7 @@ enum Section: String, CaseIterable, Identifiable {
     case income = "Przychody"
     case loans = "Kredyty"
     case liabilities = "Zobowiązania"
+    case taxes = "Podatki"
     case insurance = "Ubezpieczenia"
     case protectionMap = "Mapa ochrony"
     case investments = "Inwestycje"
@@ -22,7 +23,7 @@ enum Section: String, CaseIterable, Identifiable {
     var usesMonth: Bool {
         switch self {
         case .overview, .expenses, .income, .loans: return true
-        case .netWorth, .liabilities, .insurance, .protectionMap, .investments, .investmentIncome, .watchlist, .advice,
+        case .netWorth, .liabilities, .taxes, .insurance, .protectionMap, .investments, .investmentIncome, .watchlist, .advice,
              .realEstate, .movables, .cash, .savings, .settings: return false
         }
     }
@@ -34,6 +35,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .income: return "arrow.down.left.circle"
         case .loans: return "building.columns"
         case .liabilities: return "creditcard"
+        case .taxes: return "doc.text"
         case .insurance: return "checkmark.shield"
         case .protectionMap: return "shield.lefthalf.filled"
         case .investments: return "chart.line.uptrend.xyaxis"
@@ -145,6 +147,7 @@ struct BudgetView: View {
                                 case .income: incomes
                                 case .loans: LoanWorkspaceView(month: selectedMonth)
                                 case .liabilities: LiabilityWorkspaceView(selectedID: $selectedLiabilityID, tab: $liabilityTab)
+                                case .taxes: TaxWorkspaceView()
                                 case .insurance: InsuranceWorkspaceView()
                                 case .protectionMap: ProtectionMapView()
                                 case .investments: InvestmentWorkspaceView()
@@ -421,17 +424,22 @@ struct BudgetView: View {
                                     section = .liabilities
                                 } else if entry.plannedInsurancePolicyID != nil {
                                     section = .insurance
+                                } else if entry.plannedTaxPaymentID != nil {
+                                    section = .taxes
                                 }
                                 else { editedEntry = entry }
                             } label: {
-                                Image(systemName: entry.plannedInsurancePolicyID != nil ? "checkmark.shield"
+                                Image(systemName: entry.plannedTaxPaymentID != nil ? "doc.text"
+                                      : entry.plannedInsurancePolicyID != nil ? "checkmark.shield"
                                       : entry.plannedLiabilityID == nil ? "pencil" : "calendar")
                             }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(entry.plannedInsurancePolicyID != nil ? "Otwórz polisę \(entry.name)"
+                                .accessibilityLabel(entry.plannedTaxPaymentID != nil ? "Otwórz podatek \(entry.name)"
+                                                    : entry.plannedInsurancePolicyID != nil ? "Otwórz polisę \(entry.name)"
                                                     : entry.plannedLiabilityID == nil ? "Edytuj \(entry.name)" : "Otwórz plan spłaty \(entry.name)")
                                 .frame(width: 30)
-                            if entry.plannedLiabilityID == nil && entry.plannedInsurancePolicyID == nil {
+                            if entry.plannedLiabilityID == nil && entry.plannedInsurancePolicyID == nil
+                                && entry.plannedTaxPaymentID == nil {
                                 Button(role: .destructive) { entryPendingDeletion = PendingEntryDeletion(entry: entry, month: selectedMonth) } label: {
                                     Image(systemName: "trash")
                                 }
@@ -570,9 +578,13 @@ struct BudgetView: View {
         case .paid:
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Opłacone").font(.caption.bold()).foregroundStyle(.green)
-                    if entry.plannedInsurancePolicyID != nil {
+                    if entry.plannedInsurancePolicyID != nil || entry.plannedTaxPaymentID != nil {
                         Button("Cofnij opłacenie") {
-                            store.unmarkInsurancePremiumPaid(entryID: entry.id, in: selectedMonth)
+                            if entry.plannedTaxPaymentID != nil {
+                                store.unmarkTaxPaymentPaid(entryID: entry.id, in: selectedMonth)
+                            } else {
+                                store.unmarkInsurancePremiumPaid(entryID: entry.id, in: selectedMonth)
+                            }
                         }
                         .buttonStyle(.borderless)
                         .font(.caption)
