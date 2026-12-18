@@ -27,6 +27,10 @@ The menu at the top of the sidebar switches between finance contexts: the privat
 
 The **Podatki** section records the taxes and contributions each context pays (for example PIT, CIT, VAT, ZUS or property tax), each with its own frequency and due-date rule. Default deadlines follow Polish rules, and a deadline on a Saturday, Sunday or public holiday moves to the next business day; both can be changed in the tax settings (in Podatki or **Ustawienia → Konteksty**). Amounts are entered by hand or imported from a tax spreadsheet (CSV); Money Map does not calculate taxes. Each payment appears in **Wydatki** in the month of its due date, and marking it paid in either place updates both. Saving taxes upgrades `budget.json` to file format 5, which older versions of the app cannot open; the app first keeps the previous file as `budget-before-taxes.json` in the local backup folder.
 
+## Cash report
+
+A limited company context has a **Raport kasowy** section: a monthly cash report of the company's cash payments only. The first report starts from an opening balance you enter; each next report carries over the previous closing balance, and editing an older report updates the later ones (the editor names them first). Operations do not create entries in **Wydatki**; the current cash balance appears read-only as **Kasa (raport kasowy)** in **Gotówka** and counts towards the company's cash. **Zapisz PDF…** saves the chosen report as an A4 PDF for the accountant, with the company name, address and NIP set in **Ustawienia → Konteksty → Dane spółki**. Saving a cash report or company details upgrades `budget.json` to file format 6, which older versions of the app cannot open; the app first keeps the previous file as `budget-before-cash-report.json` in the local backup folder.
+
 ## Repository contents
 
 - `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
