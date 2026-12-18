@@ -204,6 +204,7 @@ struct TaxPayment: Identifiable, Codable, Equatable {
     var amountCents: Int
     var dueDate: String
     var status: TaxPaymentStatus
+    /// Payment date, or the remission date for `.remitted`; never set while `.due`.
     var paidDate: String? = nil
 
     var period: TaxPeriod { TaxPeriod(start: periodStart, end: periodEnd) }
@@ -328,6 +329,6 @@ extension TaxPayment {
     var isValid: Bool {
         TaxMonth.isValid(periodStart) && TaxMonth.isValid(periodEnd) && periodStart <= periodEnd &&
             amountCents >= 0 && TaxCalendar.date(dueDate) != nil &&
-            (paidDate == nil || (status == .paid && TaxCalendar.date(paidDate!) != nil))
+            (paidDate == nil || (status != .due && TaxCalendar.date(paidDate!) != nil))
     }
 }
