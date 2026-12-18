@@ -167,7 +167,8 @@ enum TaxImportPlanner {
     }
 
     /// Suggested fixes for dates that look mistyped: a due date far from the rule's date, or a payment
-    /// made before or during the period it pays for.
+    /// made before the period or more than a week before its end (an early payment at the very end of
+    /// the period is plausible and is not flagged).
     private static func corrections(for payment: TaxPayment, expectedDue: String,
                                     dueFromSheet: Bool) -> [TaxDateCorrection] {
         var result: [TaxDateCorrection] = []
@@ -183,7 +184,7 @@ enum TaxImportPlanner {
             var suggested: String?
             if paid < "\(payment.periodStart)-01" {
                 suggested = String(payment.dueDate.prefix(4)) + String(paid.suffix(6))
-            } else if paid <= periodEndDay {
+            } else if let early = TaxCalendar.adding(days: -7, to: periodEndDay), paid <= early {
                 let dueMonth = String(payment.dueDate.prefix(7))
                 let day = min(Int(paid.suffix(2)) ?? 1, TaxMonth.lastDay(of: dueMonth))
                 suggested = String(format: "%@-%02d", dueMonth, day)

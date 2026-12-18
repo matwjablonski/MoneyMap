@@ -163,3 +163,13 @@ private func ids() -> () -> String {
     #expect(document.allTaxPayments.first?.status == .remitted)
     #expect(document.allTaxPayments.first?.paidDate == "2020-05-20")
 }
+
+@Test func earlyPaymentAtTheEndOfThePeriodIsNotFlagged() throws {
+    let rows = try TaxSheetParser.parse(sheet([
+        line("03.2025", zus: ["1.800,00 PLN", "Zapłacono", "2025-04-15", "2025-03-28"]),
+        line("05.2025", zus: ["2.000,00 PLN", "Zapłacono", "2025-06-16", "2025-05-12"]),
+    ]))
+    let plan = TaxImportPlanner.plan(rows: rows, document: MoneyMapFile.emptyDocument(month: "2025-05"),
+                                     contextKind: .limitedCompany, newID: ids())
+    #expect(plan.corrections.map(\.original) == ["2025-05-12"])
+}

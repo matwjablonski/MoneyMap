@@ -66,7 +66,7 @@ Użytkownik wybrał **A**.
 
 Termin jest zapisywany w płatności, nie liczony przy każdym odczycie: zmiana reguły dotyczy płatności tworzonych później, a historia (np. ZUS spółki przed 2022 r., VAT z terminem przedłużonym) zostaje taka, jak była.
 
-**Zmiana częstotliwości** (np. VAT miesięczny w pierwszym roku, potem kwartalny) *(decyzja projektanta)*: każda płatność pamięta własny okres (`periodStart`…`periodEnd`), więc zmiana `frequency` podatku działa tylko na okresy tworzone później i nie zmienia znaczenia historii. „Do uzupełnienia” liczy się od końca ostatniej zapisanej płatności według bieżącej częstotliwości. Import przyjmuje okres każdej płatności z danych (kwota co 3 miesiące → kwartał kończący się w tym miesiącu), także gdy w jednej kolumnie częstotliwość się zmienia.
+**Zmiana częstotliwości** (np. VAT miesięczny w pierwszym roku, potem kwartalny) *(decyzja projektanta)*: każda płatność pamięta własny okres (`periodStart`…`periodEnd`), więc zmiana `frequency` podatku działa tylko na okresy tworzone później i nie zmienia znaczenia historii. „Do uzupełnienia” obejmuje okresy bieżącej częstotliwości bez płatności; okres częściowo pokryty dawnymi płatnościami jest proponowany jako jego niepokryte miesiące. Import przyjmuje okres każdej płatności z danych (kwota co 3 miesiące → kwartał kończący się w tym miesiącu), także gdy w jednej kolumnie częstotliwość się zmienia.
 
 Walidacja przy dekodowaniu: unikalne id, `taxID` wskazuje istniejący podatek, okresy płatności jednego podatku nie nakładają się, `periodStart <= periodEnd`, poprawne daty, `amountCents >= 0`.
 
@@ -91,7 +91,7 @@ Przesunięcie: termin w sobotę, niedzielę lub dzień ustawowo wolny → nastę
 - Nowa pozycja `Section.taxes` w pasku bocznym, we wszystkich kontekstach.
 - Góra: najbliższe niezapłacone terminy (np. do końca następnego miesiąca) z sumą; terminy po czasie wyróżnione.
 - Lista płatności pogrupowana wg okresu (najnowsze u góry, lata zwijane), kolumny: okres, podatek, kwota, termin, status, data zapłaty; filtr wg podatku i statusu.
-- Okresy bez wpisanej kwoty, których termin już minął lub przypada w ciągu najbliższego miesiąca, pokazywane jako „do uzupełnienia” (nie są zapisywane, dopóki użytkownik nie wpisze kwoty).
+- Okresy bez wpisanej kwoty (od pierwszego okresu podatku, także luki w historii i niepokryta część okresu po zmianie częstotliwości), których termin już minął lub przypada do końca następnego miesiąca, pokazywane jako „do uzupełnienia” (nie są zapisywane, dopóki użytkownik nie wpisze kwoty).
 - Edycja płatności w arkuszu: kwota, status, data zapłaty, termin (z przyciskiem „przywróć z reguły”).
 - Pusta sekcja: zachęta „Ustaw podatki” + „Importuj z arkusza”.
 
@@ -110,7 +110,7 @@ Arkusz „Ustaw podatki” otwierany z sekcji Podatki oraz przyciskiem „Podatk
 - Rozpoznanie: wiersz 1 — nazwy podatków nad grupami 4 kolumn (Kwota, Status, Termin płatności, Data płatności); wiersz 2 — nagłówki; dalej okresy `MM.yyyy`; wiersz sum na końcu ignorowany. Kwoty `1.234,56 PLN`; daty `dd.MM.yyyy` lub `yyyy-MM-dd`; „nie dotyczy”, „-”, puste pola → brak wartości; statusy „Zapłacono”, „Umorzono”, (inne → „Do zapłaty”).
 - Mapowanie kolumn na podatki kontekstu po nazwie (CIT → zaliczka CIT, PIT → zaliczka PIT w JDG / PIT płatnik w spółce, VAT, ZUS); brakujący podatek jest proponowany do utworzenia z częstotliwością odgadniętą z danych (np. VAT z kwotami tylko co 3 miesiące → kwartalnie) — do zmiany w podglądzie.
 - Wiersze bez kwoty pomijane; kwota 0 zapisywana jako „nie dotyczy” tylko gdy w pliku jest termin.
-- Podgląd: liczba płatności na podatek, konflikty z istniejącymi płatnościami (domyślnie: nie nadpisuj), oraz **podejrzane daty** z proponowaną poprawką roku — termin dalej niż 6 miesięcy od końca okresu, data zapłaty przed początkiem okresu lub ponad rok po terminie. Poprawki są zaznaczone domyślnie, można je odznaczyć lub zmienić.
+- Podgląd: liczba płatności na podatek, konflikty z istniejącymi płatnościami (domyślnie: nie nadpisuj), oraz **podejrzane daty** z proponowaną poprawką roku — termin dalej niż 183 dni od terminu z reguły, data zapłaty przed początkiem okresu albo wcześniej niż tydzień przed jego końcem. Zapłaty dużo po terminie nie są oznaczane: takie spóźnione wpłaty się zdarzają. Poprawki są zaznaczone domyślnie, można je odznaczyć lub zmienić.
 - Import nie tworzy miesięcy w Wydatkach; historyczne płatności widać w Wydatkach tylko w istniejących miesiącach.
 
 ### Format pliku

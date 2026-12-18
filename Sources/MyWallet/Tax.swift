@@ -293,18 +293,36 @@ extension BudgetDocument {
         return true
     }
 
-    /// Periods after each tax's latest payment (or from its start) whose due date falls
-    /// no later than the end of the month after `today`.
+    /// Periods of each tax (from its start) with no recorded payment, whose due date falls no later than
+    /// the end of the month after `today`. A period partly covered by payments (e.g. after switching from
+    /// monthly to quarterly) is offered as its uncovered months.
     func missingTaxPeriods(asOf today: String) -> [TaxPeriodDue] {
         guard let nextMonth = TaxMonth.adding(1, to: String(today.prefix(7))) else { return [] }
         return allTaxes.flatMap { tax -> [TaxPeriodDue] in
-            let latestEnd = taxPayments(for: tax.id).map(\.periodEnd).max()
-            let from = latestEnd.flatMap { TaxMonth.adding(1, to: $0) } ?? tax.startPeriod
+            guard let first = TaxMonth.index(tax.startPeriod) else { return [] }
+            var covered = Set<Int>()
+            for payment in taxPayments(for: tax.id) {
+                if let start = TaxMonth.index(payment.periodStart), let end = TaxMonth.index(payment.periodEnd), start <= end {
+                    covered.formUnion(start...end)
+                }
+            }
             let through = min(tax.endPeriod ?? nextMonth, nextMonth)
-            return tax.periods(from: from, through: through)
-                .filter { $0.start >= from }
-                .map { TaxPeriodDue(taxID: tax.id, period: $0, dueDate: tax.dueDate(for: $0)) }
-                .filter { String($0.dueDate.prefix(7)) <= nextMonth }
+            return tax.periods(from: tax.startPeriod, through: through).flatMap { period -> [TaxPeriod] in
+                guard let start = TaxMonth.index(period.start), let end = TaxMonth.index(period.end) else { return [] }
+                let months = (max(start, first)...end).filter { !covered.contains($0) }
+                if months.count == end - start + 1 { return [period] }
+                var runs: [TaxPeriod] = []
+                for month in months {
+                    if let last = runs.last, TaxMonth.index(last.end) == month - 1 {
+                        runs[runs.count - 1].end = TaxMonth.month(month)
+                    } else {
+                        runs.append(TaxPeriod(start: TaxMonth.month(month), end: TaxMonth.month(month)))
+                    }
+                }
+                return runs
+            }
+            .map { TaxPeriodDue(taxID: tax.id, period: $0, dueDate: tax.dueDate(for: $0)) }
+            .filter { String($0.dueDate.prefix(7)) <= nextMonth }
         }.sorted { $0.dueDate == $1.dueDate ? $0.taxID < $1.taxID : $0.dueDate < $1.dueDate }
     }
 }

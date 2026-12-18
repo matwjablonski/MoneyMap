@@ -157,3 +157,24 @@ private func payment(_ id: String, tax: String, _ start: String, _ end: String? 
     #expect(missing.map(\.dueDate) == ["2026-12-21", "2027-01-20"])
     #expect(missing.allSatisfy { $0.taxID == "zus" })
 }
+
+@Test func missingPeriodsIncludeGapsAndTheRestOfASwitchedPeriod() {
+    var document = taxDocument()
+    var vat = TaxObligation.make(kind: .vat, contextKind: .soleProprietorship, startPeriod: "2026-01", id: "vat")
+    let added = document.upsertTax(vat)
+    #expect(added)
+    for month in [1, 2, 3, 4, 6, 7, 8] {
+        let period = String(format: "2026-%02d", month)
+        let saved = document.upsertTaxPayment(payment("p\(month)", tax: "vat", period, due: "2026-12-28"))
+        #expect(saved)
+    }
+    #expect(document.missingTaxPeriods(asOf: "2026-12-18").map(\.period.title)
+        == ["05.2026", "09.2026", "10.2026", "11.2026", "12.2026"])
+
+    vat.frequency = .quarterly
+    let switched = document.upsertTax(vat)
+    #expect(switched)
+    let missing = document.missingTaxPeriods(asOf: "2026-12-18")
+    #expect(missing.map(\.period.title) == ["05.2026", "09.2026", "IV kw. 2026"])
+    #expect(missing.map(\.dueDate) == ["2026-06-25", "2026-10-26", "2027-01-25"])
+}
