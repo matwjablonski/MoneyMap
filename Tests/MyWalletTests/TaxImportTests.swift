@@ -238,3 +238,17 @@ private func ids() -> () -> String {
     #expect(result.rows.map(\.month) == ["2026-05"])
     #expect(result.unreadAmounts.map(\.month) == ["2026-04"])
 }
+
+@Test(arguments: ["–", "—", "nie dotyczy", "0.00"])
+func placeholdersInEmptyMonthsKeepTheTaxQuarterly(placeholder: String) throws {
+    let result = try TaxSheetParser.parse(sheet([
+        line("03.2026", vat: ["100,00", "", "", ""]), line("04.2026", vat: [placeholder, "", "", ""]),
+        line("05.2026", vat: [placeholder, "", "", ""]), line("06.2026", vat: ["200,00", "", "", ""]),
+    ]))
+    let plan = TaxImportPlanner.plan(rows: result.rows, unreadAmounts: result.unreadAmounts,
+                                     document: MoneyMapFile.emptyDocument(month: "2026-06"),
+                                     contextKind: .limitedCompany, newID: ids())
+    #expect(plan.payments.map(\.periodStart) == ["2026-01", "2026-04"])
+    #expect(plan.newTaxes.map(\.frequency) == [.quarterly])
+    #expect(plan.unreadAmounts.isEmpty == ["–", "—"].contains(placeholder))
+}

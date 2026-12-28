@@ -83,8 +83,8 @@ enum TaxSheetParser {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    /// A cell without an amount: blank or "-", with or without the currency.
-    static func isEmptyAmount(_ text: String) -> Bool { ["", "-"].contains(withoutCurrency(text)) }
+    /// A cell without an amount: blank or a dash, with or without the currency.
+    static func isEmptyAmount(_ text: String) -> Bool { ["", "-", "–", "—"].contains(withoutCurrency(text)) }
 
     /// "1.234,56 PLN", "1 234,56" or "1234,56" → 123456. Anything else is nil rather than a guess: other
     /// separators, more than two decimals, negative amounts and amounts over `Money.maxCents`.
@@ -162,8 +162,12 @@ enum TaxImportPlanner {
             }
             var tax = existing ?? TaxObligation.make(kind: kind, contextKind: contextKind, startPeriod: columnRows[0].month,
                                                      name: kind == .other ? column : nil, id: newID())
-            // Months with an unreadable amount still count when telling monthly from quarterly payments.
-            let known = Set(columnRows.map(\.month) + unreadAmounts.filter { $0.column == column }.map(\.month))
+            // Months with an unreadable amount still count when telling monthly from quarterly payments;
+            // zeros and notes such as "nie dotyczy" are not payments.
+            let unreadMonths = unreadAmounts.filter { cell in
+                cell.column == column && cell.text.contains { ("1"..."9").contains($0) }
+            }.map(\.month)
+            let known = Set(columnRows.map(\.month) + unreadMonths)
                 .map { TaxMonth.index($0)! }.sorted()
             func period(endingIn month: Int) -> TaxPeriod {
                 let previous = known.last { $0 < month }
