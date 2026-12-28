@@ -87,3 +87,36 @@ func firstSaveOfTheDayKeepsTheEarlierBudget(inFolder: Bool, prefix: String) asyn
     #expect(!names.contains("budget-2026-01-01.json"))
     #expect(try Data(contentsOf: folder.appendingPathComponent("budget-2026-01-31.json")) == Data("30".utf8))
 }
+
+@Test @MainActor func retryingAFailedQuoteSaveKeepsThePreviousBackup() async throws {
+    let fixture = try BackupFixture()
+    defer { fixture.remove() }
+    let store = try fixture.store(inFolder: false)
+    let folder = fixture.budget.deletingLastPathComponent()
+    let moved = folder.appendingPathExtension("moved")
+    let id = try #require(store.addContext(name: "Firma", kind: .limitedCompany))
+    #expect(store.removeContext(id: id))
+
+    try FileManager.default.moveItem(at: folder, to: moved)
+    try Data("blocked".utf8).write(to: folder)
+    await store.refreshGoldPrice()
+    #expect(store.hasPendingSave)
+    try FileManager.default.removeItem(at: folder)
+    try FileManager.default.moveItem(at: moved, to: folder)
+    store.retryPendingSave()
+
+    #expect(!store.hasPendingSave)
+    let previous = try Data(contentsOf: folder.appendingPathComponent("budget-previous.json"))
+    #expect(try decodedFile(previous).context(id: id) != nil)
+}
+
+@Test @MainActor func anUnavailableBackupFolderDoesNotBlockSaving() throws {
+    let fixture = try BackupFixture()
+    defer { fixture.remove() }
+    try Data("not a directory".utf8).write(to: fixture.backups)
+    let store = try fixture.store(inFolder: false)
+    store.document.reserve["2026-12"] = 100
+    store.save()
+    #expect(!store.hasPendingSave)
+    #expect(try decodedPersonal(Data(contentsOf: fixture.budget)).reserve["2026-12"] == 100)
+}
