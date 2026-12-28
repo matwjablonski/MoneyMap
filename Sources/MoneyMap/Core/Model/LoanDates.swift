@@ -48,6 +48,21 @@ struct StoredDateInput: Equatable {
         unreadableText = nil
     }
 
+    /// For a date that may be missing: only then the form starts with the suggested day. An unreadable date,
+    /// or a missing one without a suggestion, stays empty.
+    init(_ stored: String?, suggesting suggestion: Date?) {
+        if stored == nil, let suggestion {
+            self.init(date: suggestion)
+        } else {
+            self.init(stored ?? "")
+        }
+    }
+
+    /// The last day of a period of `years` that starts on this date; nil while this date is empty.
+    func lastDay(ofYears years: Int) -> Date? {
+        date.flatMap { Calendar(identifier: .gregorian).date(byAdding: DateComponents(year: years, day: -1), to: $0) }
+    }
+
     /// The day to save; nil while the user still has to pick one.
     var text: String? { date.map(LoanDates.format) }
 

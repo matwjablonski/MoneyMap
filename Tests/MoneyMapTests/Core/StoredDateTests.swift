@@ -59,3 +59,23 @@ func unreadableDateIsNeverReplacedWithToday(_ text: String) {
     #expect(installment([]).suggestedRepeatEndDate(today: today) == "2027-12-05")
     #expect(installment(["2026-02-31"]).suggestedRepeatEndDate(today: today) == "")
 }
+
+@Test func suggestedDateReplacesOnlyAMissingOne() throws {
+    let today = try #require(LoanDates.parse("2026-12-28"))
+    let missing = StoredDateInput(nil, suggesting: today)
+    #expect(missing.text == "2026-12-28")
+    #expect(missing.warning == nil)
+    let unreadable = StoredDateInput("2024-02-31", suggesting: today)
+    #expect(unreadable.text == nil)
+    #expect(unreadable.unreadableText == "2024-02-31")
+    #expect(StoredDateInput("2024-02-29", suggesting: today).text == "2024-02-29")
+    // Without a readable start, the end of a period is not suggested either.
+    let end = StoredDateInput(nil, suggesting: unreadable.lastDay(ofYears: 1))
+    #expect(end.text == nil)
+    #expect(end.warning != nil)
+}
+
+@Test(arguments: [("2026-12-28", 1, "2027-12-27"), ("2024-02-29", 1, "2025-02-27"), ("2026-01-01", 30, "2055-12-31")])
+func periodEndsTheDayBeforeItsAnniversary(start: String, years: Int, end: String) {
+    #expect(StoredDateInput(start).lastDay(ofYears: years).map(LoanDates.format) == end)
+}

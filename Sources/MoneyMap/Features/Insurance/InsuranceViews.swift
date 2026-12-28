@@ -165,8 +165,8 @@ private struct InsurancePolicyEditor: View {
     @State private var premiumStart: String
     @State private var premiumEnd: String
     @State private var error: String?
-    @State private var coverStart: Date
-    @State private var coverEnd: Date
+    @State private var coverStart: StoredDateInput
+    @State private var coverEnd: StoredDateInput
     @State private var coverages: [CoverageDraft]
     @State private var frequency: PremiumFrequency
     let onSave: (InsurancePolicy) -> Bool
@@ -178,11 +178,9 @@ private struct InsurancePolicyEditor: View {
         _premium = State(initialValue: policy.monthlyPremiumCents.map(insuranceNumberInput) ?? "")
         _premiumStart = State(initialValue: policy.premiumStartMonth ?? "")
         _premiumEnd = State(initialValue: policy.premiumEndMonth ?? "")
-        let today = ProtectionDay.date(ProtectionDay.today())!
-        let start = policy.coverStartDate.flatMap(ProtectionDay.date) ?? today
+        let start = StoredDateInput(policy.coverStartDate, suggesting: Date())
         _coverStart = State(initialValue: start)
-        _coverEnd = State(initialValue: policy.coverEndDate.flatMap(ProtectionDay.date)
-            ?? ProtectionDay.calendar.date(byAdding: DateComponents(year: 1, day: -1), to: start)!)
+        _coverEnd = State(initialValue: StoredDateInput(policy.coverEndDate, suggesting: start.lastDay(ofYears: 1)))
         _coverages = State(initialValue: policy.coverages?.map(CoverageDraft.init) ?? [CoverageDraft()])
         _frequency = State(initialValue: policy.premiumFrequency ?? .annual)
         _beneficiaries = State(initialValue: policy.beneficiaries.map {
@@ -307,7 +305,11 @@ private struct InsurancePolicyEditor: View {
         }
         var parsedCoverages: [InsuranceCoverage] = []
         if type == .protection {
-            guard ProtectionDay.text(coverStart) <= ProtectionDay.text(coverEnd) else {
+            guard let coverStartDay = coverStart.text, let coverEndDay = coverEnd.text else {
+                error = StoredDateInput.missingMessage
+                return
+            }
+            guard coverStartDay <= coverEndDay else {
                 error = "Początek ochrony nie może być po jej końcu."
                 return
             }
@@ -360,8 +362,8 @@ private struct InsurancePolicyEditor: View {
             policy.premiumEndMonth = nil
         }
         policy.coverages = isProtection ? parsedCoverages : nil
-        policy.coverStartDate = isProtection ? ProtectionDay.text(coverStart) : nil
-        policy.coverEndDate = isProtection ? ProtectionDay.text(coverEnd) : nil
+        policy.coverStartDate = isProtection ? coverStart.text : nil
+        policy.coverEndDate = isProtection ? coverEnd.text : nil
         policy.premiumFrequency = isProtection ? frequency : nil
         policy.beneficiaries = parsed
         guard policy.isValid else {
