@@ -47,6 +47,21 @@ private func sampleBudget() -> BudgetDocument {
     #expect(Money.parse("") == nil)
 }
 
+@Test func moneyParsingRejectsUnrealisticAmountsAndOtherNumberCharacters() {
+    #expect(Money.parse("100000000000,00") == 10_000_000_000_000)
+    #expect(Money.parse("100000000000,01") == nil)
+    #expect(Money.parse("99999999999999999999999") == nil)
+    #expect(Money.parse("1½") == nil)
+    #expect(Money.parse("١٢") == nil)
+}
+
+@Test func totalsOfTheLargestAmountsDoNotOverflow() throws {
+    let largest = try #require(Money.parse("100000000000"))
+    var document = BudgetDocument(months: ["2026-12"], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    document.incomeEntries = (0..<1_000).map { IncomeEntry(id: "\($0)", name: "x", amounts: ["2026-12": largest]) }
+    #expect(document.totalIncome(in: "2026-12") == 1_000 * largest)
+}
+
 @Test @MainActor func savesAndReloadsEditedBudget() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("budget.json")
     let store = try sampleStore(at: url)

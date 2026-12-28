@@ -1,6 +1,9 @@
 import Foundation
 
 enum Money {
+    /// The largest single amount the app accepts (100 billion PLN), so that totals never overflow `Int`.
+    static let maxCents = 10_000_000_000_000
+
     static let formatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
@@ -21,10 +24,10 @@ enum Money {
         guard !cleaned.isEmpty else { return nil }
         let normalized = cleaned.replacingOccurrences(of: ",", with: ".")
         guard normalized.filter({ $0 == "." }).count <= 1,
-              normalized.allSatisfy({ $0.isNumber || $0 == "." }),
+              normalized.allSatisfy({ ("0"..."9").contains($0) || $0 == "." }),
               let value = Decimal(string: normalized), value >= 0 else { return nil }
         let cents = value * 100
-        guard cents <= Decimal(Int.max), cents == Decimal(Int(truncating: NSDecimalNumber(decimal: cents))) else { return nil }
+        guard cents <= Decimal(maxCents), cents == Decimal(Int(truncating: NSDecimalNumber(decimal: cents))) else { return nil }
         return NSDecimalNumber(decimal: cents).intValue
     }
 }
