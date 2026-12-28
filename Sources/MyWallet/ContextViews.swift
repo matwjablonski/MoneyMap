@@ -150,7 +150,7 @@ struct ManageContextsView: View {
                 contextPendingDeletion = nil
             }
             Button("Anuluj", role: .cancel) { contextPendingDeletion = nil }
-        } message: { Text("Wszystkie dane tego kontekstu zostaną usunięte bezpowrotnie.") }
+        } message: { Text("Wszystkie dane tego kontekstu zostaną usunięte z aplikacji. Mogą pozostać w kopiach zapasowych na tym Macu.") }
     }
 }
 

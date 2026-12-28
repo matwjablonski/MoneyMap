@@ -158,7 +158,7 @@ extension BudgetStore {
                 }) { changed = true }
             }
         }
-        if changed { save() }
+        if changed { save(rotatesBackup: false) }
         if !refreshed.isEmpty { priceWatchLastChecked = priceWatchClock() }
         await refreshPriceAlertAuthorization()
         // Deliver only alerts that survived the save; a rolled-back one would repeat every cycle.

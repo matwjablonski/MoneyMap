@@ -421,7 +421,8 @@ final class BudgetStore: ObservableObject {
         isLoading = false
     }
 
-    func save() {
+    /// Pass `rotatesBackup: false` when the app itself changed the data (quotes, alerts), not the user.
+    func save(rotatesBackup: Bool = true) {
         guard !isLoadBlocked else { return }
         if isLoading {
             pendingFile = file
@@ -455,7 +456,8 @@ final class BudgetStore: ObservableObject {
             isSaving = true
             remoteSaveTask = Task { [weak self] in
                 await previous?.value
-                await self?.persistRemote(snapshot, target: target, backupDirectory: backupDirectory)
+                await self?.persistRemote(snapshot, target: target, backupDirectory: backupDirectory,
+                                          rotatesBackup: rotatesBackup)
             }
             return
         }
@@ -469,7 +471,8 @@ final class BudgetStore: ObservableObject {
             let data = try JSONEncoder().encode(file)
             let backupNames = migrationBackupNames(for: file)
             try BudgetFileIO.write(data, to: fileURL, coordinated: scopedFolder != nil,
-                                   localBackupDirectory: localBackupDirectory) { [self] currentData in
+                                   localBackupDirectory: localBackupDirectory,
+                                   rotatesBackup: rotatesBackup) { [self] currentData in
                 guard BudgetFileIO.sameContents(currentData, lastSavedData) else {
                     if pendingRecoveryPath == nil {
                         let recoveryDirectory = scopedFolder == nil ? fileURL.deletingLastPathComponent() :
@@ -503,7 +506,7 @@ final class BudgetStore: ObservableObject {
     }
 
     private func persistRemote(_ snapshot: MoneyMapFile, target: URL,
-                               backupDirectory: URL) async {
+                               backupDirectory: URL, rotatesBackup: Bool) async {
         defer {
             remoteSaveCount -= 1
             isSaving = remoteSaveCount > 0
@@ -515,7 +518,8 @@ final class BudgetStore: ObservableObject {
             let backupNames = migrationBackupNames(for: snapshot)
             try await Task.detached {
                 try BudgetFileIO.write(data, to: target, coordinated: true,
-                                       localBackupDirectory: backupDirectory) { currentData in
+                                       localBackupDirectory: backupDirectory,
+                                       rotatesBackup: rotatesBackup) { currentData in
                     guard BudgetFileIO.sameContents(currentData, expected) else {
                         throw BudgetPersistenceError.changedOnDisk
                     }
