@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "MyWallet",
+    name: "MoneyMap",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "MyWallet", targets: ["MyWallet"])],
+    products: [.executable(name: "MoneyMap", targets: ["MoneyMap"])],
     targets: [
-        .executableTarget(name: "MyWallet",
+        .executableTarget(name: "MoneyMap",
             resources: [.process("PublicResources")]),
-        .testTarget(name: "MyWalletTests", dependencies: ["MyWallet"])
+        .testTarget(name: "MoneyMapTests", dependencies: ["MoneyMap"])
     ]
 )

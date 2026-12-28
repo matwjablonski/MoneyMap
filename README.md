@@ -1,6 +1,6 @@
 # Money Map
 
-Money Map is a local macOS 14+ finance application built with SwiftUI. It tracks a household budget, assets, liabilities, insurance, and net worth. Data is stored on the user's computer in `~/Library/Application Support/MyWallet/budget.json`. The internal `MyWallet` module and storage directory are retained for compatibility with existing installations.
+Money Map is a local macOS 14+ finance application built with SwiftUI. It tracks a household budget, assets, liabilities, insurance, and net worth. Data is stored on the user's computer in `~/Library/Application Support/MyWallet/budget.json`. The data folder and the bundle identifier keep the older name `MyWallet` so that existing installations find their data and settings.
 
 ## Build
 
@@ -42,8 +42,8 @@ A limited company context has a **Raport kasowy** section: a monthly cash report
 
 ## Repository contents
 
-- `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
-- `Tests/MyWalletTests/`: tests using synthetic examples.
+- `Sources/MoneyMap/`: SwiftUI app, domain models, storage, and public brand assets.
+- `Tests/MoneyMapTests/`: tests using synthetic examples.
 - `docs/`: the [architecture](docs/architecture.md) of the current app, feature designs and plans, and an archived proposal for a web version.
 - `AGENTS.md`: rules for coding agents, also useful to other contributors.
 
