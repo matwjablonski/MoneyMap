@@ -167,17 +167,6 @@ struct StockQuoteLine: View {
     }
 }
 
-extension BudgetStore {
-    /// A price typed by hand replaces the downloaded quote.
-    func setManualStockPrice(_ price: Int, for instrument: StockInstrument) -> Bool {
-        // The caller may hold a copy from before the sheet opened; dividends can arrive in the meantime.
-        guard var updated = document.allStockInstruments.first(where: { $0.id == instrument.id }) else { return false }
-        updated.pricePerShareTenThousandthPLN = price
-        updated.clearQuoteDetails()
-        return upsertStockInstrument(updated)
-    }
-}
-
 struct StockInstrumentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var instrument: StockInstrument

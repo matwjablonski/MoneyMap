@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension DividendFormat {
+    static func color(for status: DividendStatus) -> Color {
+        switch status {
+        case .pays: return .green
+        case .paused: return .orange
+        case .none: return .secondary
+        }
+    }
+}
+
 /// Dividends of one company by year: booked in "Zysk z inwestycji" (what was really received)
 /// next to what the company paid per share.
 struct DividendYearsPanel: View {

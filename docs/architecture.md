@@ -13,7 +13,7 @@ SwiftUI views  ->  BudgetStore  ->  MoneyMapFile  ->  budget.json
 
 | Part | Where | Role |
 |---|---|---|
-| Views | `*Views.swift`, `*Editor.swift`, `BudgetView.swift` | Show data and call the store. A few older files, such as `OverviewFinance.swift`, hold both calculations and views. |
+| Views | `*Views.swift`, `*Editor.swift`, `BudgetView.swift` | Show data and call the store. |
 | Store | `BudgetStore.swift` and `BudgetStore+*.swift` | Loads, changes and saves the file; tracks the active context, refreshes and errors. Runs on the main actor. |
 | File | `FinanceContext.swift` | `MoneyMapFile`: format version, contexts and their validation. |
 | Document | `Budget.swift` | `BudgetDocument`: all data of one context. |
@@ -27,7 +27,7 @@ Everything is one Swift module; folders only group files, so the compiler does n
 | Folder in `Sources/MoneyMap/` | Contents |
 |---|---|
 | `App/` | App entry point and the main window with navigation (`BudgetView.swift`) |
-| `Core/Model/` | Money, the document and the file format |
+| `Core/Model/` | Money, dates, the document and the file format |
 | `Core/Storage/` | File access and storage settings |
 | `Core/Store/` | `BudgetStore` and all `BudgetStore+*.swift` files |
 | `Features/<Area>/` | Models, calculations, quote clients and views of one area, such as `Taxes` or `Stocks` |

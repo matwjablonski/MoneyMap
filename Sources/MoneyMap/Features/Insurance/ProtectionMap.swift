@@ -324,9 +324,3 @@ extension BudgetDocument {
         return true
     }
 }
-
-extension BudgetStore {
-    func setAcceptedRisk(area: ProtectionArea, assetID: String?, note: String?) {
-        if document.setAcceptedRisk(area: area, assetID: assetID, note: note) { save() }
-    }
-}
