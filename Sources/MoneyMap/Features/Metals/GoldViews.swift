@@ -1,45 +1,5 @@
 import SwiftUI
 
-enum GoldQuantity {
-    private static let gramsPerOunce = Decimal(string: "31.1035")!
-
-    static func format(_ units: Int) -> String {
-        let value = Double(units) / 10_000
-        return value.formatted(.number.locale(Locale(identifier: "pl_PL")).precision(.fractionLength(0...4)))
-    }
-
-    static func parse(_ text: String) -> Int? {
-        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: "\u{00a0}", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        guard !normalized.isEmpty,
-              normalized.filter({ $0 == "." }).count <= 1,
-              normalized.allSatisfy({ $0.isNumber || $0 == "." }),
-              let value = Decimal(string: normalized), value >= 0 else { return nil }
-        let units = value * 10_000
-        guard units <= Decimal(Int.max),
-              units == Decimal(Int(truncating: NSDecimalNumber(decimal: units))) else { return nil }
-        return NSDecimalNumber(decimal: units).intValue
-    }
-
-    static func grams(fromOunces units: Int) -> Int? {
-        roundedUnits(Decimal(units) * gramsPerOunce)
-    }
-
-    static func ounces(fromGrams units: Int) -> Int? {
-        roundedUnits(Decimal(units) / gramsPerOunce)
-    }
-
-    private static func roundedUnits(_ value: Decimal) -> Int? {
-        var source = value
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &source, 0, .plain)
-        guard rounded >= 0, rounded <= Decimal(Int.max) else { return nil }
-        return NSDecimalNumber(decimal: rounded).intValue
-    }
-}
-
 private func goldAmountInput(_ cents: Int) -> String {
     String(format: "%.2f", Double(cents) / 100).replacingOccurrences(of: ".", with: ",")
 }

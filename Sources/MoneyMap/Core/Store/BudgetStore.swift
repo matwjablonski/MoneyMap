@@ -1,5 +1,5 @@
+import Combine
 import Foundation
-import SwiftUI
 
 private enum BudgetPersistenceError: LocalizedError {
     case changedOnDisk

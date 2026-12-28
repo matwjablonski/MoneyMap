@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 /// One dividend, dated by its ex-dividend day. The amount uses the same unit as the instrument's
 /// original quote (`quotePriceTenThousandthCurrencyUnits`), so pence stay pence and yields are unit-free.
@@ -77,14 +76,6 @@ enum DividendFormat {
         let number = (Decimal(tenThousandths) / 10_000).formatted(.number
             .locale(Locale(identifier: "pl_PL")).precision(.fractionLength(2...4)))
         return "\(number) \(currency?.rawValue ?? "")".trimmingCharacters(in: .whitespaces)
-    }
-
-    static func color(for status: DividendStatus) -> Color {
-        switch status {
-        case .pays: return .green
-        case .paused: return .orange
-        case .none: return .secondary
-        }
     }
 
     /// Detail line for a stock, optionally with the yearly forecast for the held value.
