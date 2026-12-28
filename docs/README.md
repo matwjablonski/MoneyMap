@@ -1,3 +1,5 @@
-# Planning documents
+# Documentation
 
-These documents were written as an earlier proposal for a cloud-first, web-based MoneyMap. They are retained as product and design background. The current Money Map application is a local macOS SwiftUI app; `architecture.md`, `implementation-plan.md`, and `roadmap.md` are not descriptions of its implemented architecture or a commitment to migrate stacks.
+- [`architecture.md`](architecture.md): how the current macOS app works.
+- [`superpowers/specs/`](superpowers/specs) and [`superpowers/plans/`](superpowers/plans): designs and plans of features, as written when each was built. The code may have changed since.
+- [`archive/web-platform/`](archive/web-platform/README.md): the abandoned proposal for a web version. Not a source of requirements.

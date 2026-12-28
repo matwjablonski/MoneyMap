@@ -30,7 +30,7 @@ To restore one, quit Money Map, copy the current `budget.json` somewhere safe, a
 
 ## Finance contexts
 
-The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which now uses file format 2 and cannot be opened by older versions of the app. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.
+The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which uses file format 2 or newer and cannot be opened by versions of the app without contexts. The format rises only when a feature needs it: 3 for family shares in companies, 4 for company valuation, 5 for taxes and 6 for cash reports. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.
 
 ## Taxes
 
@@ -44,6 +44,7 @@ A limited company context has a **Raport kasowy** section: a monthly cash report
 
 - `Sources/MyWallet/`: SwiftUI app, domain models, storage, and public brand assets.
 - `Tests/MyWalletTests/`: tests using synthetic examples.
-- `docs/`: earlier product and web-platform blueprints. They describe proposed future work, not the current SwiftUI architecture.
+- `docs/`: the [architecture](docs/architecture.md) of the current app, feature designs and plans, and an archived proposal for a web version.
+- `AGENTS.md`: rules for coding agents, also useful to other contributors.
 
-The app has no user accounts or built-in cloud service. When a folder in iCloud Drive is selected, macOS synchronizes its files through the user's iCloud account. Market quotes use external public APIs when requested.
+The app has no user accounts or built-in cloud service. When a folder in iCloud Drive is selected, macOS synchronizes its files through the user's iCloud account. Market quotes come from external public APIs: when requested, when some sections open (such as gold or crypto), and in the background if price alerts are set.
