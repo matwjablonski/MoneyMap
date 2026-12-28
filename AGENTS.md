@@ -1,6 +1,6 @@
 # Money Map
 
-Local macOS 14+ finance app in SwiftUI, built with Swift Package Manager and no external dependencies. The module, the data folder and older names say `MyWallet`; keep them for compatibility with existing installations. How the app works: `docs/architecture.md`.
+Local macOS 14+ finance app in SwiftUI, built with Swift Package Manager and no external dependencies. The data folder (`~/Library/Application Support/MyWallet`) and the bundle identifier (`pl.mateuszjablonski.mywallet.poc`) keep the older name `MyWallet`; do not rename them without a migration, because existing installations would lose their data folder and settings. How the app works: `docs/architecture.md`.
 
 ## Commands
 
@@ -14,7 +14,7 @@ Both need Xcode in `/Applications/Xcode.app`; the tests also need the Command Li
 The repository is public and the app holds real financial records.
 
 - Never read, change or copy the user's data: `~/Library/Application Support/MyWallet`, or `budget.json` in a folder they selected (such as iCloud Drive).
-- Do not launch the app without asking the user. `MYWALLET_APP_SUPPORT_DIR` moves the data folder, but a remembered iCloud folder is still opened, and saves go there.
+- Do not launch the app without asking the user. `MONEYMAP_APP_SUPPORT_DIR` (or the older `MYWALLET_APP_SUPPORT_DIR`) moves the data folder, but a remembered iCloud folder is still opened, and saves go there.
 - Use only synthetic data in tests, screenshots, commits, issues and pull requests. `seed.json` stays empty.
 
 ## Rules for changes

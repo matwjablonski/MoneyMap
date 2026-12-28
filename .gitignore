@@ -2,6 +2,8 @@
 dist/
 .DS_Store
 .env*
+Sources/MoneyMap/PrivateResources/
+# The path before the module was renamed; old checkouts may still hold private files there.
 Sources/MyWallet/PrivateResources/
 data/
 backups/
