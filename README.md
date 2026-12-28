@@ -42,8 +42,8 @@ A limited company context has a **Raport kasowy** section: a monthly cash report
 
 ## Repository contents
 
-- `Sources/MoneyMap/`: SwiftUI app, domain models, storage, and public brand assets.
-- `Tests/MoneyMapTests/`: tests using synthetic examples.
+- `Sources/MoneyMap/`: SwiftUI app, grouped into `App/`, `Core/` (model, storage, store) and `Features/<Area>/`, plus public brand assets.
+- `Tests/MoneyMapTests/`: tests using synthetic examples, in matching folders.
 - `docs/`: the [architecture](docs/architecture.md) of the current app, feature designs and plans, and an archived proposal for a web version.
 - `AGENTS.md`: rules for coding agents, also useful to other contributors.
 

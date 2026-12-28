@@ -25,7 +25,7 @@ The repository is public and the app holds real financial records.
 - **Saving:** change data through `BudgetStore` and call `save()`. Use `save(rotatesBackup: false)` when the app, not the user, made the change. Do not write `budget.json` any other way: that skips conflict checks and backups.
 - **Contexts:** asynchronous work captures its context ID at the start and writes only there with `updateDocument(in:)`. The user may switch contexts during a download, so do not write its result through `document`.
 - **Network:** put each source behind a `...Fetching` protocol and use a stub in tests. Tests never call the network.
-- **Structure:** put calculations in model files, not in views, and test them with Swift Testing (`import Testing`).
+- **Structure:** put calculations in model files, not in views, and test them with Swift Testing (`import Testing`). Put new files in the matching `Features/<Area>/` folder, and code shared by the whole app in `Core/`; `BudgetStore+*.swift` files always go in `Core/Store/`, even for one area. Tests use the same areas. Do not add files directly to `Sources/MoneyMap/`.
 - **Language:** interface text and error messages are in Polish. Code, comments, commits and `README.md` are in English.
 - **Formatting:** match the surrounding code. Do not run `swift format` on existing files.
 
