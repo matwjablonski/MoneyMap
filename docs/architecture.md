@@ -20,6 +20,21 @@ SwiftUI views  ->  BudgetStore  ->  MoneyMapFile  ->  budget.json
 | Domain models | One file per area, such as `Tax.swift`, `Loan.swift`, `Stocks.swift` | Data types, validation and calculations. |
 | File access | `BudgetStorage.swift` | Data folder, selected folder, reading, writing and backups. |
 
+## Source layout
+
+Everything is one Swift module; folders only group files, so the compiler does not enforce boundaries between them.
+
+| Folder in `Sources/MoneyMap/` | Contents |
+|---|---|
+| `App/` | App entry point and the main window with navigation (`BudgetView.swift`) |
+| `Core/Model/` | Money, the document and the file format |
+| `Core/Storage/` | File access and storage settings |
+| `Core/Store/` | `BudgetStore` and all `BudgetStore+*.swift` files |
+| `Features/<Area>/` | Models, calculations, quote clients and views of one area, such as `Taxes` or `Stocks` |
+| `PublicResources/` | Bundled resources; `Package.swift` and `build-app.sh` use this path |
+
+`Tests/MoneyMapTests/` has matching `Core/` and `Features/<Area>/` folders, and `Support/` for shared helpers.
+
 ## Contexts
 
 A file always has exactly one personal context and any number of sole proprietorships and limited companies. Each context has its own `BudgetDocument`. Shares, valuation, company details and cash reports belong only to limited companies. The active context is remembered on each Mac in `UserDefaults`, not in the file.
