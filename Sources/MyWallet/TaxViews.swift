@@ -292,12 +292,14 @@ struct TaxWorkspaceView: View {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let text = try String(contentsOf: url, encoding: .utf8)
-            let rows = try TaxSheetParser.parse(text)
-            guard !rows.isEmpty else {
+            let sheet = try TaxSheetParser.parse(text)
+            guard !sheet.rows.isEmpty || !sheet.unreadAmounts.isEmpty else {
                 store.errorMessage = "Arkusz nie zawiera żadnych kwot podatków."
                 return
             }
-            importPlan = TaxImportPlanner.plan(rows: rows, document: document, contextKind: contextKind)
+            var plan = TaxImportPlanner.plan(rows: sheet.rows, document: document, contextKind: contextKind)
+            plan.unreadAmounts = sheet.unreadAmounts
+            importPlan = plan
         } catch {
             store.errorMessage = "Nie udało się wczytać arkusza: \(error.localizedDescription)"
         }

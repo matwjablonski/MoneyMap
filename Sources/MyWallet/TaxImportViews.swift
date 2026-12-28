@@ -25,7 +25,20 @@ struct TaxImportSheet: View {
             Text("Import z arkusza").font(.title2.bold())
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if !plan.unreadAmounts.isEmpty {
+                        section("Nieodczytane kwoty") {
+                            Text("Tych komórek nie zaimportujemy. Popraw je w arkuszu (np. 1.234,56) i zaimportuj go ponownie albo wpisz kwoty ręcznie.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            ForEach(plan.unreadAmounts, id: \.self) { cell in
+                                Text("Wiersz \(cell.line), \(cell.column) za \(TaxPeriod(start: cell.month, end: cell.month).title): „\(cell.text)”")
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
                     section("Płatności") {
+                        if plan.payments.isEmpty {
+                            Text("Brak płatności do zaimportowania.").foregroundStyle(.secondary)
+                        }
                         ForEach(taxes.filter { tax in plan.payments.contains { $0.taxID == tax.id } }) { tax in
                             let payments = plan.payments.filter { $0.taxID == tax.id }
                             Text("\(tax.name): \(payments.count) płatności, razem \(Money.format(payments.reduce(0) { $0 + $1.amountCents }))")
@@ -76,6 +89,7 @@ struct TaxImportSheet: View {
                 Spacer()
                 Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Importuj") { apply() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(plan.payments.isEmpty)
             }
         }
         .padding(24)
