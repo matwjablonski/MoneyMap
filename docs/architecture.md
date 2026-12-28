@@ -19,6 +19,7 @@ SwiftUI views  ->  BudgetStore  ->  MoneyMapFile  ->  budget.json
 | Document | `Budget.swift` | `BudgetDocument`: all data of one context. |
 | Domain models | One file per area, such as `Tax.swift`, `Loan.swift`, `Stocks.swift` | Data types, validation and calculations. |
 | File access | `BudgetStorage.swift` | Data folder, selected folder, reading, writing and backups. |
+| Loading | `BudgetLoader.swift` | Reads a budget or the seed, migrates it in memory and adds the import files. The store backs up and saves the result. |
 
 ## Source layout
 
