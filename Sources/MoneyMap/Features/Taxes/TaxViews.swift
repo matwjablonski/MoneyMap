@@ -317,8 +317,8 @@ struct TaxPaymentEditor: View {
     let tax: TaxObligation?
     @State private var amount: String
     @State private var status: TaxPaymentStatus
-    @State private var dueDate: Date
-    @State private var paidDate: Date
+    @State private var dueDate: StoredDateInput
+    @State private var paidDate: StoredDateInput
     @State private var error: String?
     @State private var confirmsDeletion = false
 
@@ -327,8 +327,8 @@ struct TaxPaymentEditor: View {
         self.tax = tax
         _amount = State(initialValue: draft.isNew ? "" : TaxFormat.input(draft.payment.amountCents))
         _status = State(initialValue: draft.payment.status)
-        _dueDate = State(initialValue: LoanDates.parse(draft.payment.dueDate))
-        _paidDate = State(initialValue: draft.payment.paidDate.map(LoanDates.parse) ?? Date())
+        _dueDate = State(initialValue: StoredDateInput(draft.payment.dueDate))
+        _paidDate = State(initialValue: draft.payment.paidDate.map { StoredDateInput($0) } ?? StoredDateInput(date: Date()))
     }
 
     var body: some View {
@@ -341,14 +341,18 @@ struct TaxPaymentEditor: View {
                 }
                 .pickerStyle(.segmented)
                 HStack {
-                    DatePicker("Termin płatności", selection: $dueDate, displayedComponents: .date)
+                    // Keeps the warning under the date instead of next to the button.
+                    VStack(alignment: .leading) {
+                        StoredDatePicker("Termin płatności", input: $dueDate)
+                    }
                     if let tax {
-                        Button("Przywróć z reguły") { dueDate = LoanDates.parse(tax.dueDate(for: draft.payment.period)) }
+                        Button("Przywróć z reguły") {
+                            if let date = LoanDates.parse(tax.dueDate(for: draft.payment.period)) { dueDate.date = date }
+                        }
                     }
                 }
                 if status != .due {
-                    DatePicker(status == .remitted ? "Data umorzenia" : "Data zapłaty", selection: $paidDate,
-                               displayedComponents: .date)
+                    StoredDatePicker(status == .remitted ? "Data umorzenia" : "Data zapłaty", input: $paidDate)
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -376,11 +380,15 @@ struct TaxPaymentEditor: View {
             error = "Podaj kwotę, np. 1234,56. Wpisz 0, jeśli w tym okresie nic nie płacisz."
             return
         }
+        guard let dueDay = dueDate.text, status == .due || paidDate.text != nil else {
+            error = StoredDateInput.missingMessage
+            return
+        }
         var payment = draft.payment
         payment.amountCents = cents
         payment.status = status
-        payment.dueDate = LoanDates.format(dueDate)
-        payment.paidDate = status == .due ? nil : LoanDates.format(paidDate)
+        payment.dueDate = dueDay
+        payment.paidDate = status == .due ? nil : paidDate.text
         guard store.changeTaxes({ $0.upsertTaxPayment(payment) }) else {
             error = "Nie udało się zapisać płatności. Sprawdź, czy okres nie pokrywa się z inną płatnością tego podatku."
             return

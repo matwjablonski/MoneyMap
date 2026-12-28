@@ -312,7 +312,7 @@ private struct LoanEditor: View {
     @State private var balanceText: String
     @State private var rateText: String
     @State private var installmentText: String
-    @State private var balanceDate: Date
+    @State private var balanceDate: StoredDateInput
     @State private var linkedExpenseID: String
     @State private var freeLimitText: String
     @State private var feeRateText: String
@@ -328,7 +328,7 @@ private struct LoanEditor: View {
         _balanceText = State(initialValue: loan.openingBalance == 0 ? "" : amountInput(loan.openingBalance))
         _rateText = State(initialValue: loan.annualRateBasisPoints.map(amountInput) ?? "")
         _installmentText = State(initialValue: loan.monthlyInstallment == 0 ? "" : amountInput(loan.monthlyInstallment))
-        _balanceDate = State(initialValue: LoanDates.parse(loan.balanceDate))
+        _balanceDate = State(initialValue: StoredDateInput(loan.balanceDate))
         _linkedExpenseID = State(initialValue: loan.linkedExpenseID ?? "")
         _freeLimitText = State(initialValue: loan.freeOverpaymentLimit.map(amountInput) ?? "")
         _feeRateText = State(initialValue: loan.overpaymentFeeBasisPoints.map(amountInput) ?? "")
@@ -343,7 +343,7 @@ private struct LoanEditor: View {
                 TextField("Nazwa", text: $loan.name)
                 TextField("Kwota początkowa (PLN)", text: $principalText)
                 TextField("Znane saldo (PLN)", text: $balanceText)
-                DatePicker("Saldo na dzień", selection: $balanceDate, displayedComponents: .date)
+                StoredDatePicker("Saldo na dzień", input: $balanceDate)
                 TextField("Aktualne oprocentowanie (% rocznie)", text: $rateText)
                 TextField("Rata miesięczna bez nadpłaty (PLN)", text: $installmentText)
                 Picker("Powiązany wydatek", selection: $linkedExpenseID) {
@@ -386,9 +386,13 @@ private struct LoanEditor: View {
             error = "Podaj nazwę, dodatnią kwotę początkową i nieujemne saldo. Oprocentowanie wpisz w procentach (0–100), a ratę w PLN; oba pola mogą być puste."
             return
         }
+        guard let day = balanceDate.text else {
+            error = StoredDateInput.missingMessage
+            return
+        }
         loan.originalPrincipal = principal
         loan.openingBalance = balance
-        loan.balanceDate = LoanDates.format(balanceDate)
+        loan.balanceDate = day
         loan.annualRateBasisPoints = rateText.isEmpty ? nil : rate
         loan.monthlyInstallment = installment
         loan.linkedExpenseID = linkedExpenseID.isEmpty ? nil : linkedExpenseID
@@ -405,7 +409,7 @@ private struct LoanPaymentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let onSave: (LoanPayment) -> Void
     @State private var payment: LoanPayment
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var installmentText: String
     @State private var overpaymentText: String
     @State private var principalText: String
@@ -416,7 +420,7 @@ private struct LoanPaymentEditor: View {
     init(payment: LoanPayment, onSave: @escaping (LoanPayment) -> Void) {
         self.onSave = onSave
         _payment = State(initialValue: payment)
-        _date = State(initialValue: LoanDates.parse(payment.date))
+        _date = State(initialValue: StoredDateInput(payment.date))
         _installmentText = State(initialValue: payment.installment == 0 ? "" : amountInput(payment.installment))
         _overpaymentText = State(initialValue: payment.overpayment == 0 ? "" : amountInput(payment.overpayment))
         _principalText = State(initialValue: payment.principalPaid.map(amountInput) ?? "")
@@ -428,7 +432,7 @@ private struct LoanPaymentEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Spłata kredytu").font(.title2.bold())
             Form {
-                DatePicker("Data", selection: $date, displayedComponents: .date)
+                StoredDatePicker("Data", input: $date)
                 TextField("Rata bez nadpłaty (PLN)", text: $installmentText)
                 TextField("Nadpłata kapitału (PLN)", text: $overpaymentText)
                 TextField("Kapitał z raty (PLN, opcjonalnie)", text: $principalText)
@@ -463,7 +467,11 @@ private struct LoanPaymentEditor: View {
             error = "Podaj nieujemne kwoty. Kapitał i odsetki z raty nie mogą przekroczyć raty."
             return
         }
-        payment.date = LoanDates.format(date)
+        guard let day = date.text else {
+            error = StoredDateInput.missingMessage
+            return
+        }
+        payment.date = day
         payment.installment = installment
         payment.overpayment = overpayment
         payment.principalPaid = principal

@@ -227,7 +227,7 @@ struct StockInstrumentEditor: View {
 struct StockTradeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var trade: StockTrade
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var quantity: String
     @State private var amount: String
     @State private var currency: StockCurrency
@@ -250,7 +250,7 @@ struct StockTradeEditor: View {
          fxRateClient: any StockFXRateFetching = NBPStockFXClient(),
          onSave: @escaping (StockTrade) -> Bool) {
         _trade = State(initialValue: trade)
-        _date = State(initialValue: LoanDates.parse(trade.date))
+        _date = State(initialValue: StoredDateInput(trade.date))
         _quantity = State(initialValue: trade.quantityHundredMillionthShares == 0 ? ""
                           : StockShares.format(trade.quantityHundredMillionthShares))
         _amount = State(initialValue: trade.quantityHundredMillionthShares == 0 ? ""
@@ -274,7 +274,7 @@ struct StockTradeEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("\(trade.kind.title) \(symbol) · \(account.title)").font(.title2.bold())
             Form {
-                DatePicker("Data", selection: $date, displayedComponents: .date)
+                StoredDatePicker("Data", input: $date)
                 if trade.kind == .buy {
                     HStack {
                         TextField("Platforma", text: $platform)
@@ -317,7 +317,7 @@ struct StockTradeEditor: View {
             if let fxInfo { Text(fxInfo).font(.caption).foregroundStyle(.secondary) }
             Text("Liczba akcji może mieć do 8 miejsc po przecinku. GBP oznacza funty, a GBp pensy (100 GBp = 1 GBP). Przy EUR, USD, GBP i GBp możesz pobrać orientacyjny kurs NBP albo wpisać rzeczywistą kwotę w PLN z platformy. Sprzedaż dotyczy jednej platformy. Prowizja jest częścią wpisanej kwoty; służy tylko do sumy kosztów.")
                 .font(.caption).foregroundStyle(.secondary)
-            .onChange(of: date) { _, _ in invalidateFetchedFX() }
+            .onChange(of: date.date) { _, _ in invalidateFetchedFX() }
             .onChange(of: currency) { _, _ in invalidateFetchedFX() }
             .onChange(of: amount) { _, _ in invalidateFetchedFX() }
             .onChange(of: amountPLN) { _, newValue in
@@ -362,8 +362,12 @@ struct StockTradeEditor: View {
                         error = "Prowizja musi być kwotą, np. 5,00."
                         return
                     }
+                    guard let day = date.text else {
+                        error = StoredDateInput.missingMessage
+                        return
+                    }
                     trade.feeCents = feeCents
-                    trade.date = LoanDates.format(date)
+                    trade.date = day
                     trade.quantityHundredMillionthShares = units
                     trade.amountCents = cents
                     trade.currency = currency
@@ -392,7 +396,10 @@ struct StockTradeEditor: View {
             error = "Podaj kwotę transakcji przed przeliczeniem."
             return
         }
-        let requestedDate = date
+        guard let requestedDate = date.date else {
+            error = StoredDateInput.missingMessage
+            return
+        }
         let requestedCurrency = currency
         let requestedAmount = amount
         let previousPLN = amountPLN
@@ -401,7 +408,7 @@ struct StockTradeEditor: View {
         defer { isFetchingFX = false }
         do {
             let quote = try await fxRateClient.fetchRate(currency: requestedCurrency, on: requestedDate)
-            guard date == requestedDate, currency == requestedCurrency,
+            guard date.date == requestedDate, currency == requestedCurrency,
                   amount == requestedAmount, amountPLN == previousPLN else { return }
             guard let converted = quote.convertedCents(foreignCents) else {
                 error = "Kwota po przeliczeniu jest zbyt duża."

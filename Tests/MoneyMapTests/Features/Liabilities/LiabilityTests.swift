@@ -49,10 +49,10 @@ private func sampleLiability() -> HouseholdLiability {
     #expect(liability.debtProgress == 0.04)
     #expect(liability.paymentProgress == Double(5_000) / 12_000)
     #expect(liability.finalPlannedDueDate == "2026-12-10")
-    #expect(liability.daysToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")) == 5)
-    #expect(liability.monthsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")) == 1)
-    #expect(liability.yearsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05"))! > 0)
-    #expect(liability.timeProgress(asOf: LoanDates.parse("2026-12-05")) != nil)
+    #expect(liability.daysToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")!) == 5)
+    #expect(liability.monthsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")!) == 1)
+    #expect(liability.yearsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")!)! > 0)
+    #expect(liability.timeProgress(asOf: LoanDates.parse("2026-12-05")!) != nil)
     #expect(liability.recipientProgress.map(\.name) == ["Część A", "Część B"])
     #expect(liability.recipientProgress[0].paidCents == 5_000)
     #expect(liability.recipientProgress[1].remainingCents == 7_000)
@@ -66,7 +66,7 @@ private func sampleLiability() -> HouseholdLiability {
     let restored = try JSONDecoder().decode(HouseholdLiability.self,
         from: JSONEncoder().encode(liability))
     #expect(restored.planStartDate == "2026-01-01")
-    #expect(restored.timeProgress(asOf: LoanDates.parse("2026-12-05")) != nil)
+    #expect(restored.timeProgress(asOf: LoanDates.parse("2026-12-05")!) != nil)
 }
 
 @Test func lastPlannedDateRemainsVisibleAfterDebtReachesZero() {
@@ -76,8 +76,8 @@ private func sampleLiability() -> HouseholdLiability {
     liability.installments[0].parts[1].isPaid = true
     #expect(liability.isValid)
     #expect(liability.balanceCents == 0)
-    #expect(liability.daysToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")) == 5)
-    #expect(liability.monthsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")) == 1)
+    #expect(liability.daysToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")!) == 5)
+    #expect(liability.monthsToFinalPlannedPayment(asOf: LoanDates.parse("2026-12-05")!) == 1)
 }
 
 @Test func copiedMonthDoesNotDuplicatePlanParts() {

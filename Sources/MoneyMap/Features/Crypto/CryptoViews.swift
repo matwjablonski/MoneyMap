@@ -304,7 +304,7 @@ private struct CryptoAssetEditor: View {
 private struct CryptoTradeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var trade: CryptoTrade
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var quantity: String
     @State private var amount: String
     @State private var sourceHoldingID: String?
@@ -317,7 +317,7 @@ private struct CryptoTradeEditor: View {
     init(trade: CryptoTrade, symbol: String, holdings: [CryptoHolding], isNew: Bool,
          onSave: @escaping (CryptoTrade) -> Bool) {
         _trade = State(initialValue: trade)
-        _date = State(initialValue: LoanDates.parse(trade.date))
+        _date = State(initialValue: StoredDateInput(trade.date))
         _quantity = State(initialValue: trade.quantityUnits == 0 ? "" : CryptoQuantity.format(trade.quantityUnits))
         _amount = State(initialValue: trade.quantityUnits == 0 ? "" : cryptoMoneyInput(trade.amountCents))
         _sourceHoldingID = State(initialValue: trade.sourceHoldingID)
@@ -331,7 +331,7 @@ private struct CryptoTradeEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("\(trade.kind.title) \(symbol)").font(.title2.bold())
             Form {
-                DatePicker("Data", selection: $date, displayedComponents: .date)
+                StoredDatePicker("Data", input: $date)
                 TextField("Ilość (\(symbol))", text: $quantity)
                 TextField(trade.kind == .buy ? "Wydana kwota (PLN)" : "Otrzymana kwota (PLN)", text: $amount)
                 if trade.kind == .sell {
@@ -356,7 +356,11 @@ private struct CryptoTradeEditor: View {
                         error = "Podaj dodatnią ilość i kwotę w PLN."
                         return
                     }
-                    trade.date = LoanDates.format(date)
+                    guard let day = date.text else {
+                        error = StoredDateInput.missingMessage
+                        return
+                    }
+                    trade.date = day
                     trade.quantityUnits = units
                     trade.amountCents = cents
                     if trade.kind == .sell { trade.sourceHoldingID = sourceHoldingID }

@@ -26,6 +26,13 @@ struct LiabilityInstallment: Identifiable, Codable, Equatable {
                 : left.element.dueDate < right.element.dueDate
         }.map(\.element)
     }
+
+    /// A year after the last due date (or after today without parts); empty when that date cannot be read.
+    func suggestedRepeatEndDate(today: Date = Date()) -> String {
+        guard let latest = parts.map(\.dueDate).max().map({ LoanDates.parse($0) }) ?? today,
+              let end = Calendar.current.date(byAdding: .year, value: 1, to: latest) else { return "" }
+        return LoanDates.format(end)
+    }
 }
 
 enum LiabilityRepeatUnit: String, CaseIterable, Identifiable {
