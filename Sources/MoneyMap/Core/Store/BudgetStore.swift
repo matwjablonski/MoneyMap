@@ -87,6 +87,9 @@ final class BudgetStore: ObservableObject {
     private let localBudgetURL: URL
     private var storageBookmarkFailed = false
     private var migrationPending = false
+    /// Unreadable import files found while opening a budget that is saved right away. The next successful
+    /// save keeps this message instead of clearing it, unless the user has already dismissed it.
+    private var importMessage: String?
     var budgetFilePath: String { fileURL.path }
     var usesSelectedFolder: Bool { scopedFolder != nil }
     var hasLocalBudget: Bool { FileManager.default.fileExists(atPath: localBudgetURL.path) }
@@ -181,27 +184,33 @@ final class BudgetStore: ObservableObject {
             errorMessage = "Nie udało się otworzyć budżetu: \(error.localizedDescription)"
             return
         }
+        // Never open a migrated budget without a copy of the original: a later save would replace it.
+        if selectedFolder == nil {
+            do {
+                try loader.backUpFile(before: loaded.migrations)
+            } catch {
+                file = Self.placeholderFile
+                isLoadBlocked = true
+                errorMessage = "Nie udało się zachować kopii budżetu przed jego aktualizacją, więc go nie otwarto: \(error.localizedDescription)"
+                return
+            }
+        }
         file = loaded.file
         lastSavedFile = loaded.savedFile
         lastSavedData = loaded.savedData
         errorMessage = loaded.importErrors.isEmpty ? nil : loaded.importErrors.joined(separator: " ")
         resolveRememberedContext()
         guard loaded.needsSave else { return }
+        importMessage = errorMessage
         // The first format-2 write happens only after save() has backed up these bytes.
         if loaded.addsContexts { pendingContextsBackup = loaded.savedData }
         if selectedFolder != nil {
             migrationPending = true
             return
         }
-        do {
-            try loader.backUpFile(before: loaded.migrations)
-            let importMessage = errorMessage
-            save()
-            if hasPendingSave, let importMessage {
-                errorMessage = [importMessage, errorMessage].compactMap { $0 }.joined(separator: " ")
-            }
-        } catch {
-            errorMessage = "Nie udało się zachować kopii budżetu przed importem danych: \(error.localizedDescription)"
+        save()
+        if hasPendingSave, let importMessage {
+            errorMessage = [importMessage, errorMessage].compactMap { $0 }.joined(separator: " ")
         }
     }
 
@@ -272,7 +281,7 @@ final class BudgetStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: local.path) else { throw BudgetStorageError.missingBudget }
         let reloaded = openedBudget(at: local)
         guard !reloaded.isLoadBlocked, !reloaded.hasPendingSave else {
-            throw BudgetStorageError.invalidBudget
+            throw reloaded.errorMessage.map(BudgetStorageError.notOpened) ?? .invalidBudget
         }
         ScopedBudgetFolder.forget()
         fileURL = local
@@ -281,8 +290,8 @@ final class BudgetStore: ObservableObject {
     }
 
     /// Opens a budget in a separate store, which also migrates and saves a local file. The caller adopts
-    /// the result only when the file opened and no save is pending, so a failed read or save leaves the
-    /// current budget as it is. A failed copy before a migration is only reported in `errorMessage`.
+    /// the result only when the file opened and no save is pending, so a failed read, copy before
+    /// a migration or save leaves the current budget as it is.
     private func openedBudget(at url: URL, in folder: ScopedBudgetFolder? = nil,
                               preloadedData: Data? = nil) -> BudgetStore {
         BudgetStore(fileURL: url, goldPriceClient: goldPriceClient,
@@ -304,6 +313,7 @@ final class BudgetStore: ObservableObject {
         pendingRecoveryPath = nil
         isLoadBlocked = false
         errorMessage = reloaded.errorMessage
+        importMessage = reloaded.importMessage
         resolveRememberedContext()
     }
 
@@ -413,7 +423,8 @@ final class BudgetStore: ObservableObject {
             lastSavedData = data
             hasPendingSave = false
             pendingRecoveryPath = nil
-            errorMessage = nil
+            errorMessage = errorMessage == nil ? nil : importMessage
+            importMessage = nil
         } catch {
             pendingFile = file
             pendingRotatesBackup = rotatesBackup
@@ -456,7 +467,8 @@ final class BudgetStore: ObservableObject {
             lastSavedData = data
             hasPendingSave = false
             pendingRecoveryPath = nil
-            errorMessage = nil
+            errorMessage = errorMessage == nil ? nil : importMessage
+            importMessage = nil
         } catch {
             pendingFile = file
             pendingRotatesBackup = rotatesBackup
@@ -511,6 +523,7 @@ final class BudgetStore: ObservableObject {
         hasPendingSave = false
         pendingRecoveryPath = nil
         errorMessage = nil
+        importMessage = nil
     }
 
     private func reloadCurrentBudget() {

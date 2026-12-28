@@ -54,7 +54,7 @@ Item IDs are unique only within a context, so work that spans contexts uses `Con
 | 5 | Taxes |
 | 6 | Cash reports and company details |
 
-A file without a version becomes version 2 when it is first opened. After that, the version rises only when the file starts to use newer data. The app refuses to open a version newer than it knows. Before each of these upgrades it copies the old file to the local data folder as `budget-before-<change>.json`; for contexts and later versions, no upgrade is written if that copy fails.
+A file without a version becomes version 2 when it is first opened. After that, the version rises only when the file starts to use newer data. The app refuses to open a version newer than it knows. Before each of these upgrades it copies the old file to the local data folder as `budget-before-<change>.json`; for contexts and later versions, no upgrade is written if that copy fails. Other changes made while opening a local budget (such as an import file or a data fix) also need a copy, kept next to the file; if it fails, the budget is not opened.
 
 Smaller changes to the data are migrated on load without a new version.
 

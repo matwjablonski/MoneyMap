@@ -248,3 +248,116 @@ private func incomeSample(amountCents: Int = 5_000) -> InvestmentIncome {
     #expect(store.errorMessage != nil)
     #expect(try Data(contentsOf: folders.localBudget) == Data("{".utf8))
 }
+
+/// Makes the copy before the gold import fail, while the budget itself can still be written.
+private func blockGoldImportCopy(in folder: URL) throws -> URL {
+    let link = folder.appendingPathComponent("budget-before-gold-import.json")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appendingPathComponent("missing"))
+    return link
+}
+
+@Test @MainActor func budgetStaysClosedWhenTheCopyBeforeMigrationFails() throws {
+    let folders = try LoadingFolders()
+    defer { folders.remove() }
+    let data = try currentFile()
+    try data.write(to: folders.localBudget)
+    try JSONEncoder().encode(goldSample()).write(to: folders.privateData.appendingPathComponent("gold.json"))
+    let link = try blockGoldImportCopy(in: folders.local)
+
+    let store = BudgetStore(fileURL: folders.localBudget, privateDataDirectory: folders.privateData)
+    #expect(store.isLoadBlocked)
+    #expect(store.errorMessage?.contains("kopii budżetu") == true)
+    store.document.reserve["2026-12"] = 500
+    store.save()
+    #expect(try Data(contentsOf: folders.localBudget) == data)
+
+    try FileManager.default.removeItem(at: link)
+    store.retryLoad()
+    #expect(!store.isLoadBlocked)
+    #expect(store.errorMessage == nil)
+    #expect(store.document.gold == goldSample())
+    #expect(store.document.reserve["2026-12"] == 100)
+    #expect(try Data(contentsOf: link) == data)
+}
+
+@Test @MainActor func failedCopyBeforeMigrationKeepsTheCurrentBudgetOpen() throws {
+    let folders = try LoadingFolders()
+    defer { folders.remove() }
+    var cloud = loadingSample(reserve: 300)
+    cloud.gold = goldSample()
+    try currentFile(cloud).write(to: folders.cloudBudget)
+    let data = try currentFile(loadingSample(reserve: 700))
+    try data.write(to: folders.localBudget)
+    try JSONEncoder().encode(goldSample()).write(to: folders.privateData.appendingPathComponent("gold.json"))
+    _ = try blockGoldImportCopy(in: folders.local)
+    let store = BudgetStore(fileURL: folders.cloudBudget, privateDataDirectory: folders.privateData,
+                            localBackupDirectory: folders.backups, localBudgetURL: folders.localBudget)
+
+    let error = #expect(throws: BudgetStorageError.self) { try store.useLocalBudget() }
+    #expect(error?.localizedDescription.contains("kopii budżetu") == true)
+    #expect(store.budgetFilePath == folders.cloudBudget.path)
+    #expect(store.document.reserve["2026-12"] == 300)
+    #expect(!store.isLoadBlocked)
+    #expect(try Data(contentsOf: folders.localBudget) == data)
+}
+
+@Test @MainActor func importErrorStaysVisibleAfterTheMigrationIsSaved() throws {
+    let folders = try LoadingFolders()
+    defer { folders.remove() }
+    try currentFile().write(to: folders.localBudget)
+    try JSONEncoder().encode(goldSample()).write(to: folders.privateData.appendingPathComponent("gold.json"))
+    try Data("{".utf8).write(to: folders.privateData.appendingPathComponent("investment-income.json"))
+
+    let store = BudgetStore(fileURL: folders.localBudget, privateDataDirectory: folders.privateData)
+    #expect(!store.hasPendingSave)
+    #expect(try decodedPersonal(Data(contentsOf: folders.localBudget)).gold == goldSample())
+    #expect(store.errorMessage?.contains("wpływów z inwestycji") == true)
+    // Forms treat a message after a save as a failure, so the next save must clear it.
+    store.document.reserve["2026-12"] = 200
+    store.save()
+    #expect(store.errorMessage == nil)
+}
+
+@Test @MainActor func importErrorStaysVisibleAfterTheMigrationIsSavedInSelectedFolder() async throws {
+    let folders = try LoadingFolders()
+    defer { folders.remove() }
+    var local = loadingSample()
+    local.gold = goldSample()
+    try currentFile(local).write(to: folders.localBudget)
+    try currentFile(loadingSample(reserve: 300)).write(to: folders.cloudBudget)
+    try JSONEncoder().encode(goldSample()).write(to: folders.privateData.appendingPathComponent("gold.json"))
+    try Data("{".utf8).write(to: folders.privateData.appendingPathComponent("investment-income.json"))
+    let store = BudgetStore(fileURL: folders.localBudget, privateDataDirectory: folders.privateData,
+                            localBackupDirectory: folders.backups)
+
+    try await store.useBudgetFolder(folders.cloud, rememberSelection: false)
+    await store.waitForRemoteSaves()
+    #expect(!store.hasPendingSave)
+    #expect(try decodedPersonal(Data(contentsOf: folders.cloudBudget)).gold == goldSample())
+    #expect(store.errorMessage?.contains("wpływów z inwestycji") == true)
+    store.document.reserve["2026-12"] = 200
+    store.save()
+    await store.waitForRemoteSaves()
+    #expect(store.errorMessage == nil)
+}
+
+@Test @MainActor func dismissedImportErrorDoesNotReturnAfterTheMigrationIsSaved() async throws {
+    let folders = try LoadingFolders()
+    defer { folders.remove() }
+    var local = loadingSample()
+    local.gold = goldSample()
+    try currentFile(local).write(to: folders.localBudget)
+    try currentFile(loadingSample(reserve: 300)).write(to: folders.cloudBudget)
+    try JSONEncoder().encode(goldSample()).write(to: folders.privateData.appendingPathComponent("gold.json"))
+    try Data("{".utf8).write(to: folders.privateData.appendingPathComponent("investment-income.json"))
+    let store = BudgetStore(fileURL: folders.localBudget, privateDataDirectory: folders.privateData,
+                            localBackupDirectory: folders.backups)
+
+    try await store.useBudgetFolder(folders.cloud, rememberSelection: false)
+    #expect(store.isSaving)
+    #expect(store.errorMessage != nil)
+    store.errorMessage = nil
+    await store.waitForRemoteSaves()
+    #expect(!store.hasPendingSave)
+    #expect(store.errorMessage == nil)
+}

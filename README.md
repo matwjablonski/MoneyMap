@@ -26,6 +26,8 @@ Backups are kept on this Mac in `~/Library/Application Support/MyWallet`, also w
 - `budget-previous.json` (`budget-icloud-previous.json` for a selected folder) holds the budget from before your last change. Automatic price updates do not replace it.
 - `backups/budget-YYYY-MM-DD.json` (`backups/budget-icloud-YYYY-MM-DD.json`) holds the budget from before the first save of that day. The newest 30 of each kind are kept.
 
+Before some updates made while opening a local budget, such as importing a data file, the app also saves the previous file next to it as `budget-before-<change>.json`. If that copy fails, the app does not open the budget and shows the reason; fix the cause (for example a full disk) and choose **Ponów odczyt**.
+
 To restore one, quit Money Map, copy the current `budget.json` somewhere safe, and replace it with the chosen backup renamed to `budget.json`. With a selected folder, the file to replace is the one in that folder. Backups can still contain data you have removed from the app, including removed contexts.
 
 ## Unreadable dates
