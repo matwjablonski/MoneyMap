@@ -1,6 +1,6 @@
 # Architecture
 
-Money Map is a single-window macOS app. All data is in one JSON file, held in memory by one store. There is no server and no database.
+Money Map is a macOS app. All data is in one JSON file, held in memory by one store shared by the whole app. There is no server and no database.
 
 ```txt
 SwiftUI views  ->  BudgetStore  ->  MoneyMapFile  ->  budget.json
@@ -24,7 +24,7 @@ SwiftUI views  ->  BudgetStore  ->  MoneyMapFile  ->  budget.json
 
 A file always has exactly one personal context and any number of sole proprietorships and limited companies. Each context has its own `BudgetDocument`. Shares, valuation, company details and cash reports belong only to limited companies. The active context is remembered on each Mac in `UserDefaults`, not in the file.
 
-Item IDs are unique only within a context, so work that spans contexts uses `ContextScopedID`. A refresh writes to the context it started in. If the data changed during the download, its result is discarded.
+Item IDs are unique only within a context, so work that spans contexts uses `ContextScopedID`. A refresh writes to the context it started in. If the item it was for changed during the download (such as a manual price, a new symbol or a removal), the result is discarded; other edits are kept.
 
 ## File format
 
@@ -45,13 +45,13 @@ Smaller changes to the data are migrated on load without a new version.
 
 1. The change is made in memory and `save()` is called.
 2. The file on disk is compared with the last version this app read or wrote. Differences in JSON formatting do not count.
-3. If the file changed, it is not overwritten. The unsaved version is kept as `budget-conflict-<id>.json`, and the user can retry or load the version from disk.
+3. If the file changed, it is not overwritten. The app tries to keep the unsaved version as `budget-conflict-<id>.json`. The user can load the version from disk, or retry; a retry makes the same comparison, so it never overwrites the other version and succeeds only if the file is back to the expected content.
 4. Otherwise backups are updated and the file is replaced atomically.
 
 Backups stay on the Mac, also for a selected folder:
 
-- the previous version, replaced by user changes but not by automatic ones;
-- one copy a day, for the newest 30 days. This one is best-effort and does not block saving.
+- the previous version, replaced by user changes and by migrations on load, but not by automatic price updates and alerts;
+- the version from before the first save of each day, the newest 30 for the local file and 30 for a selected folder. This copy is best-effort and does not block saving.
 
 For a selected folder, saves run one after another in the background with `NSFileCoordinator`. If the folder cannot be read at launch, editing is blocked. Simultaneous editing on several Macs has not been verified.
 
@@ -65,4 +65,4 @@ For a selected folder, saves run one after another in the background with `NSFil
 | Crypto | Coinbase |
 | Inflation | Eurostat |
 
-Each client sits behind a protocol, so tests use stubs. Price alerts are checked in all contexts at launch, every 30 minutes and after the Mac wakes. Downloaded history is cached in `market-history.json` in the data folder and can be downloaded again.
+Each client sits behind a protocol, so tests use stubs. Gold, silver and crypto prices can also refresh when their section opens. Price alerts are checked in all contexts at launch, every 30 minutes and after the Mac wakes. Downloaded history is cached in `market-history.json` in the data folder and can be downloaded again. WIG index history is different: the user imports it from a file and it is stored in the budget (`wigHistory`).

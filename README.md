@@ -47,4 +47,4 @@ A limited company context has a **Raport kasowy** section: a monthly cash report
 - `docs/`: the [architecture](docs/architecture.md) of the current app, feature designs and plans, and an archived proposal for a web version.
 - `AGENTS.md`: rules for coding agents, also useful to other contributors.
 
-The app has no user accounts or built-in cloud service. When a folder in iCloud Drive is selected, macOS synchronizes its files through the user's iCloud account. Market quotes use external public APIs when requested.
+The app has no user accounts or built-in cloud service. When a folder in iCloud Drive is selected, macOS synchronizes its files through the user's iCloud account. Market quotes come from external public APIs: when requested, when some sections open (such as gold or crypto), and in the background if price alerts are set.
