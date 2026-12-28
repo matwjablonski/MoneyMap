@@ -45,8 +45,8 @@ struct CoverageDraft: Identifiable {
 
 struct ProtectionPolicyFields: View {
     @EnvironmentObject private var store: BudgetStore
-    @Binding var coverStart: Date
-    @Binding var coverEnd: Date
+    @Binding var coverStart: StoredDateInput
+    @Binding var coverEnd: StoredDateInput
     @Binding var coverages: [CoverageDraft]
     @Binding var premium: String
     @Binding var frequency: PremiumFrequency
@@ -54,8 +54,8 @@ struct ProtectionPolicyFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DatePicker("Ochrona od", selection: $coverStart, displayedComponents: .date)
-            DatePicker("Ochrona do (włącznie)", selection: $coverEnd, displayedComponents: .date)
+            StoredDatePicker("Ochrona od", input: $coverStart)
+            StoredDatePicker("Ochrona do (włącznie)", input: $coverEnd)
             HStack {
                 Text("Zakresy").font(.headline)
                 Spacer()

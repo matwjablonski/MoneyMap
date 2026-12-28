@@ -249,11 +249,11 @@ struct InsuranceInvestmentSection: View {
 
 private struct InsuranceInvestmentEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var startDate: Date
-    @State private var endDate: Date
+    @State private var startDate: StoredDateInput
+    @State private var endDate: StoredDateInput
     @State private var basis: InsuranceGuaranteeBasis
     @State private var confirmedAmount: String
-    @State private var confirmedDate: Date
+    @State private var confirmedDate: StoredDateInput
     @State private var openingThroughYear: String
     @State private var openingBonus: String
     @State private var openingPaid: String
@@ -263,15 +263,12 @@ private struct InsuranceInvestmentEditor: View {
     let onSave: (InsuranceInvestment) -> Bool
 
     init(investment: InsuranceInvestment?, onSave: @escaping (InsuranceInvestment) -> Bool) {
-        let start = investment.flatMap { InsuranceInvestment.date($0.startDate) } ?? Date()
+        let start = StoredDateInput(investment?.startDate, suggesting: Date())
         _startDate = State(initialValue: start)
-        _endDate = State(initialValue: investment.flatMap { InsuranceInvestment.date($0.endDate) }
-                         ?? Calendar.current.date(byAdding: .day, value: -1,
-                              to: Calendar.current.date(byAdding: .year, value: 30, to: start) ?? start) ?? start)
+        _endDate = State(initialValue: StoredDateInput(investment?.endDate, suggesting: start.lastDay(ofYears: 30)))
         _basis = State(initialValue: investment?.guaranteeBasis ?? .manual)
         _confirmedAmount = State(initialValue: insuranceAmountInput(investment?.confirmedGuaranteedSurrenderCents))
-        _confirmedDate = State(initialValue: investment.flatMap { $0.confirmedValueDate }
-            .flatMap(InsuranceInvestment.date) ?? Date())
+        _confirmedDate = State(initialValue: StoredDateInput(investment?.confirmedValueDate, suggesting: Date()))
         _openingThroughYear = State(initialValue: String(investment?.openingBalanceThroughYear ?? 0))
         _openingBonus = State(initialValue: insuranceAmountInput(investment?.openingDeclaredBonusCents ?? 0))
         _openingPaid = State(initialValue: insuranceAmountInput(investment?.openingPaidCapitalCents ?? 0))
@@ -284,8 +281,8 @@ private struct InsuranceInvestmentEditor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Warunki umowy inwestycyjnej").font(.title2.bold())
-                DatePicker("Początek umowy", selection: $startDate, displayedComponents: .date)
-                DatePicker("Koniec umowy", selection: $endDate, displayedComponents: .date)
+                StoredDatePicker("Początek umowy", input: $startDate)
+                StoredDatePicker("Koniec umowy", input: $endDate)
                 TextField("Salda początkowe obejmują lata do nr", text: $openingThroughYear)
                 TextField("Skumulowana premia przed pierwszym wpisanym rokiem (PLN)", text: $openingBonus)
                 TextField("Kapitał wpłacony przed pierwszym wpisanym rokiem (PLN)", text: $openingPaid)
@@ -297,7 +294,7 @@ private struct InsuranceInvestmentEditor: View {
                 }
                 if basis == .manual {
                     TextField("Potwierdzona kwota gwarantowana (PLN)", text: $confirmedAmount)
-                    DatePicker("Stan na dzień", selection: $confirmedDate, displayedComponents: .date)
+                    StoredDatePicker("Stan na dzień", input: $confirmedDate)
                 }
                 Text("Wybierz podstawę gwarancji zgodnie z warunkami umowy. Do Przeglądu trafi tylko kwota wyliczona na tej podstawie albo ręcznie potwierdzona; zysk niegwarantowany i świadczenie na wypadek śmierci są poza aktywami.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -345,10 +342,15 @@ private struct InsuranceInvestmentEditor: View {
         } else {
             manualAmount = nil
         }
-        let investment = InsuranceInvestment(startDate: InsuranceInvestment.dateString(startDate),
-            endDate: InsuranceInvestment.dateString(endDate), guaranteeBasis: basis,
+        guard let startDay = startDate.text, let endDay = endDate.text,
+              manualAmount == nil || confirmedDate.text != nil else {
+            error = StoredDateInput.missingMessage
+            return
+        }
+        let investment = InsuranceInvestment(startDate: startDay,
+            endDate: endDay, guaranteeBasis: basis,
             confirmedGuaranteedSurrenderCents: manualAmount,
-            confirmedValueDate: manualAmount == nil ? nil : InsuranceInvestment.dateString(confirmedDate),
+            confirmedValueDate: manualAmount == nil ? nil : confirmedDate.text,
             openingBalanceThroughYear: cutoffYear,
             openingDeclaredBonusCents: openingBonusCents,
             openingPaidCapitalCents: openingPaidCents,
