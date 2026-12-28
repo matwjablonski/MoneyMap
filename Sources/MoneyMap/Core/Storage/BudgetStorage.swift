@@ -60,6 +60,7 @@ enum BudgetStorageError: LocalizedError {
     case missingBudget
     case busyStore
     case invalidBudget
+    case notOpened(String)
     case changedDuringSwitch
     case staleCopy(String)
 
@@ -69,6 +70,7 @@ enum BudgetStorageError: LocalizedError {
         case .missingBudget: return "W wybranym folderze nie ma pliku budget.json. Sprawdź iCloud Drive i ponów odczyt."
         case .busyStore: return "Najpierw rozwiąż problem z bieżącym plikiem budżetu."
         case .invalidBudget: return "Wybrany plik budget.json nie jest poprawnym budżetem."
+        case .notOpened(let reason): return reason
         case .changedDuringSwitch: return "Budżet zmienił się podczas przełączania. Pozostał w dotychczasowym miejscu; wybierz folder ponownie po zapisaniu zmian."
         case .staleCopy(let path): return "Nie udało się usunąć niedokończonej kopii w \(path). Sprawdź plik przed ponownym wyborem folderu."
         }
