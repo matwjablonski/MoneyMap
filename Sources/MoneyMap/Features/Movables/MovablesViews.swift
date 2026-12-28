@@ -1,17 +1,5 @@
 import SwiftUI
 
-private enum MovableDay {
-    private static func formatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }
-    static func string(_ date: Date) -> String { formatter().string(from: date) }
-    static func date(_ text: String) -> Date { formatter().date(from: text) ?? Date() }
-}
-
 private func movableAmountInput(_ cents: Int) -> String {
     cents == 0 ? "" : String(format: "%.2f", Double(cents) / 100).replacingOccurrences(of: ".", with: ",")
 }
@@ -46,7 +34,7 @@ struct MovablesWorkspaceView: View {
                 Spacer()
                 Button {
                     editedAsset = MovableAsset(id: UUID().uuidString, name: "", category: .car,
-                        purchaseDate: MovableDay.string(Date()), purchaseValueCents: 0, valuations: [])
+                        purchaseDate: LoanDates.format(Date()), purchaseValueCents: 0, valuations: [])
                 } label: { Label("Dodaj składnik majątku", systemImage: "plus") }
                 .buttonStyle(.borderedProminent)
             }
@@ -139,7 +127,7 @@ struct MovablesWorkspaceView: View {
                 Button {
                     editedValuation = MovableValuationEdit(assetID: asset.id,
                         valuation: MovableValuation(id: UUID().uuidString,
-                            date: MovableDay.string(Date()), amountCents: 0))
+                            date: LoanDates.format(Date()), amountCents: 0))
                 } label: { Label("Dodaj wycenę", systemImage: "plus") }
                 .accessibilityLabel("Dodaj wycenę: \(asset.name)")
             }
@@ -204,7 +192,7 @@ private struct MovableAssetEditor: View {
     let onSave: (MovableAsset) -> Bool
     @State private var name: String
     @State private var category: MovableCategory
-    @State private var purchaseDate: Date
+    @State private var purchaseDate: StoredDateInput
     @State private var purchaseValue: String
     @State private var serialNumber: String
     @State private var vin: String
@@ -217,7 +205,7 @@ private struct MovableAssetEditor: View {
         self.onSave = onSave
         _name = State(initialValue: asset.name)
         _category = State(initialValue: asset.category)
-        _purchaseDate = State(initialValue: MovableDay.date(asset.purchaseDate))
+        _purchaseDate = State(initialValue: StoredDateInput(asset.purchaseDate))
         _purchaseValue = State(initialValue: movableAmountInput(asset.purchaseValueCents))
         _serialNumber = State(initialValue: asset.serialNumber ?? "")
         _vin = State(initialValue: asset.vin ?? "")
@@ -246,7 +234,7 @@ private struct MovableAssetEditor: View {
                 Picker("Kategoria", selection: $category) {
                     ForEach(MovableCategory.allCases) { Text($0.title).tag($0) }
                 }
-                DatePicker("Data zakupu", selection: $purchaseDate, in: ...Date(), displayedComponents: .date)
+                StoredDatePicker("Data zakupu", input: $purchaseDate, in: Date.distantPast...Date())
                 TextField("Wartość w dniu zakupu (zł)", text: $purchaseValue)
                 switch category {
                 case .car:
@@ -259,7 +247,7 @@ private struct MovableAssetEditor: View {
                     TextField("Numer seryjny (opcjonalnie)", text: $serialNumber)
                 }
             }
-            .frame(height: category == .car ? 280 : 220)
+            .frame(height: (category == .car ? 280 : 220) + (purchaseDate.warning == nil ? 0 : 30))
             Text("Wyceny dodasz po zapisaniu pozycji. Kwoty wpisuj bez separatorów tysięcy.")
                 .font(.caption).foregroundStyle(.secondary)
             if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
@@ -271,10 +259,14 @@ private struct MovableAssetEditor: View {
                         errorMessage = "Podaj dodatnią wartość zakupu."
                         return
                     }
+                    guard let day = purchaseDate.text else {
+                        errorMessage = StoredDateInput.missingMessage
+                        return
+                    }
                     var updated = asset
                     updated.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     updated.category = category
-                    updated.purchaseDate = MovableDay.string(purchaseDate)
+                    updated.purchaseDate = day
                     updated.purchaseValueCents = value
                     updated.serialNumber = serialNumber
                     updated.vin = vin
@@ -302,17 +294,18 @@ private struct MovableAssetEditor: View {
 }
 
 private struct MovableValuationEditor: View {
+    private static let invalidMessage = "Podaj dodatnią kwotę; w danym dniu może być jedna wycena."
     @Environment(\.dismiss) private var dismiss
     let valuation: MovableValuation
     let onSave: (MovableValuation) -> Bool
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var amount: String
-    @State private var error = false
+    @State private var error: String?
 
     init(valuation: MovableValuation, onSave: @escaping (MovableValuation) -> Bool) {
         self.valuation = valuation
         self.onSave = onSave
-        _date = State(initialValue: MovableDay.date(valuation.date))
+        _date = State(initialValue: StoredDateInput(valuation.date))
         _amount = State(initialValue: movableAmountInput(valuation.amountCents))
     }
 
@@ -320,20 +313,24 @@ private struct MovableValuationEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(valuation.amountCents == 0 ? "Dodaj wycenę" : "Edytuj wycenę").font(.title2.bold())
             Form {
-                DatePicker("Data wyceny", selection: $date, displayedComponents: .date)
+                StoredDatePicker("Data wyceny", input: $date)
                 TextField("Aktualna wartość (zł)", text: $amount)
             }
-            .frame(height: 90)
+            .frame(height: date.warning == nil ? 90 : 120)
             Text("Przyszłe wyceny nie zwiększają dzisiejszej wartości majątku.")
                 .font(.caption).foregroundStyle(.secondary)
-            if error { Text("Podaj dodatnią kwotę; w danym dniu może być jedna wycena.").foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }
                 Button("Zapisz") {
-                    guard let cents = Money.parse(amount), cents > 0 else { error = true; return }
-                    let updated = MovableValuation(id: valuation.id, date: MovableDay.string(date), amountCents: cents)
-                    if onSave(updated) { dismiss() } else { error = true }
+                    guard let cents = Money.parse(amount), cents > 0 else { error = Self.invalidMessage; return }
+                    guard let day = date.text else {
+                        error = StoredDateInput.missingMessage
+                        return
+                    }
+                    let updated = MovableValuation(id: valuation.id, date: day, amountCents: cents)
+                    if onSave(updated) { dismiss() } else { error = Self.invalidMessage }
                 }
                 .buttonStyle(.borderedProminent)
             }

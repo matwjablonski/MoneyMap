@@ -42,8 +42,8 @@ private struct IncomeHistoricalFXClient: StockFXRateFetching {
             kind: .withdrawal, amountCents: 1_000, note: "")])
     let added = document.upsertBrokerCashAccount(account)
     #expect(added)
-    #expect(account.balanceCents(in: document, asOf: LoanDates.parse("2026-03-05")) == 12_500)
-    #expect(account.balanceCents(in: document, asOf: LoanDates.parse("2026-02-16")) == 9_000)
+    #expect(account.balanceCents(in: document, asOf: LoanDates.parse("2026-03-05")!) == 12_500)
+    #expect(account.balanceCents(in: document, asOf: LoanDates.parse("2026-02-16")!) == 9_000)
     #expect(account.valuePLNCents(in: document) == nil)
 }
 

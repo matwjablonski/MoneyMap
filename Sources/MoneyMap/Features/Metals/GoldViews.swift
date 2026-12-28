@@ -353,7 +353,7 @@ private struct GoldHoldingEditor: View {
 private struct GoldPurchaseEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var purchase: GoldPurchase
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var grams: String
     @State private var price: String
     @State private var amount: String
@@ -364,7 +364,7 @@ private struct GoldPurchaseEditor: View {
     init(purchase: GoldPurchase, isNew: Bool, metal: InvestmentMetal,
          onSave: @escaping (GoldPurchase) -> Void) {
         _purchase = State(initialValue: purchase)
-        _date = State(initialValue: LoanDates.parse(purchase.date))
+        _date = State(initialValue: StoredDateInput(purchase.date))
         _grams = State(initialValue: purchase.quantityTenThousandthGrams == 0 ? "" : GoldQuantity.format(purchase.quantityTenThousandthGrams))
         _price = State(initialValue: purchase.pricePerGramCents == 0 ? "" : goldAmountInput(purchase.pricePerGramCents))
         _amount = State(initialValue: isNew ? "" : goldAmountInput(purchase.amountCents))
@@ -376,7 +376,7 @@ private struct GoldPurchaseEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Zakup \(metal.purchaseName)").font(.title2.bold())
             Form {
-                DatePicker("Data zakupu", selection: $date, displayedComponents: .date)
+                StoredDatePicker("Data zakupu", input: $date)
                 TextField("Ilość (g)", text: $grams)
                 TextField("Cena za 1 g (PLN)", text: $price)
                 TextField("Wydana kwota (PLN)", text: $amount)
@@ -394,7 +394,11 @@ private struct GoldPurchaseEditor: View {
                         error = "Podaj dodatnią ilość, cenę za gram i wydaną kwotę (wpisz 0,00 dla zakupu bez kosztu)."
                         return
                     }
-                    purchase.date = LoanDates.format(date)
+                    guard let day = date.text else {
+                        error = StoredDateInput.missingMessage
+                        return
+                    }
+                    purchase.date = day
                     purchase.quantityTenThousandthGrams = quantity
                     purchase.pricePerGramCents = unitPrice
                     purchase.amountCents = paid

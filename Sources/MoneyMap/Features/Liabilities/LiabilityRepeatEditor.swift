@@ -15,9 +15,7 @@ struct LiabilityRepeatEditor: View {
         self.liability = liability
         self.installment = installment
         self.onSave = onSave
-        let latest = installment.parts.map(\.dueDate).max() ?? LoanDates.format(Date())
-        let initialEnd = Calendar.current.date(byAdding: .year, value: 1, to: LoanDates.parse(latest)) ?? Date()
-        _endDate = State(initialValue: LoanDates.format(initialEnd))
+        _endDate = State(initialValue: installment.suggestedRepeatEndDate())
     }
 
     private var copies: [LiabilityInstallment]? {

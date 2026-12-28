@@ -164,5 +164,5 @@ private func sampleLoan(linkedExpenseID: String? = nil) -> Loan {
 @Test func loanDateFormatterKeepsLocalCalendarDay() throws {
     let date = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 12)))
     #expect(LoanDates.format(date) == "2026-10-12")
-    #expect(LoanDates.format(LoanDates.parse("2026-10-12")) == "2026-10-12")
+    #expect(LoanDates.format(LoanDates.parse("2026-10-12")!) == "2026-10-12")
 }

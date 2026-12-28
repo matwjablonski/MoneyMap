@@ -9,7 +9,7 @@ import Testing
     #expect(quote.convertedCents(1_500) == 6_001)
     let earlier = try NBPStockFXClient.decode(response, currency: .usd, onOrBefore: "2024-04-01")
     #expect(earlier.effectiveDate == "2024-03-29")
-    #expect(NBPStockFXClient.url(currency: .usd, on: LoanDates.parse("2024-04-02"))?.absoluteString ==
+    #expect(NBPStockFXClient.url(currency: .usd, on: LoanDates.parse("2024-04-02")!)?.absoluteString ==
             "https://api.nbp.pl/api/exchangerates/rates/a/usd/2024-03-19/2024-04-02/?format=json")
     #expect(throws: StockFXError.self) {
         try NBPStockFXClient.decode(response, currency: .eur, onOrBefore: "2024-04-02")
@@ -21,7 +21,7 @@ import Testing
     let quote = try NBPStockFXClient.decode(response, currency: .gbp, onOrBefore: "2024-04-02")
     #expect(quote.effectiveDate == "2024-04-02")
     #expect(quote.convertedCents(1_500) == 7_536)
-    #expect(NBPStockFXClient.url(currency: .gbp, on: LoanDates.parse("2024-04-02"))?.absoluteString ==
+    #expect(NBPStockFXClient.url(currency: .gbp, on: LoanDates.parse("2024-04-02")!)?.absoluteString ==
             "https://api.nbp.pl/api/exchangerates/rates/a/gbp/2024-03-19/2024-04-02/?format=json")
 }
 
@@ -33,6 +33,6 @@ import Testing
     #expect(quote.convertedCents(10_000) == 532) // 100,00 GBp = 1 GBP
     #expect(quote.convertedCents(126_750) == 6_742)
     #expect(NBPStockFXClient.url(currency: .gbpPence,
-                                on: LoanDates.parse("2024-04-02"))?.absoluteString ==
+                                on: LoanDates.parse("2024-04-02")!)?.absoluteString ==
             "https://api.nbp.pl/api/exchangerates/rates/a/gbp/2024-03-19/2024-04-02/?format=json")
 }

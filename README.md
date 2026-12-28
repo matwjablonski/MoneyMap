@@ -28,6 +28,10 @@ Backups are kept on this Mac in `~/Library/Application Support/MyWallet`, also w
 
 To restore one, quit Money Map, copy the current `budget.json` somewhere safe, and replace it with the chosen backup renamed to `budget.json`. With a selected folder, the file to replace is the one in that folder. Backups can still contain data you have removed from the app, including removed contexts.
 
+## Unreadable dates
+
+If a date in `budget.json` or an imported file cannot be read, the forms for loans, metals, crypto, stocks and movables show the original text and ask you to choose a date before saving. They do not replace it with today's date. A file with an unreadable date in taxes or cash reports is not opened at all.
+
 ## Finance contexts
 
 The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which uses file format 2 or newer and cannot be opened by versions of the app without contexts. The format rises only when a feature needs it: 3 for family shares in companies, 4 for company valuation, 5 for taxes and 6 for cash reports. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.

@@ -78,7 +78,7 @@ struct NBPStockFXClient: StockFXRateFetching {
               let latest = response.rates.filter({ $0.effectiveDate <= date && $0.mid > 0 })
                 .max(by: { $0.effectiveDate < $1.effectiveDate }),
               latest.effectiveDate.count == 10,
-              LoanDates.format(LoanDates.parse(latest.effectiveDate)) == latest.effectiveDate else {
+              LoanDates.parse(latest.effectiveDate).map(LoanDates.format) == latest.effectiveDate else {
             throw StockFXError.invalidResponse
         }
         return StockFXQuote(currency: currency, effectiveDate: latest.effectiveDate,

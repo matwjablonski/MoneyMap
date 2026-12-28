@@ -112,7 +112,7 @@ private func cashPosition(id: String = "cash-eur", location: String = "Sejf") ->
 }
 
 @Test func cashSupportsCHFNBPQuoteWithoutPenceConversion() {
-    let date = LoanDates.parse("2026-12-04")
+    let date = LoanDates.parse("2026-12-04")!
     #expect(NBPStockFXClient.url(currency: .chf, on: date)?.absoluteString.contains("/chf/") == true)
     let quote = StockFXQuote(currency: .chf, effectiveDate: "2026-12-04",
         plnPerUnit: Decimal(string: "4.9876")!)

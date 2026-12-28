@@ -261,7 +261,7 @@ struct CashReportEntryEditor: View {
     @EnvironmentObject private var store: BudgetStore
     @Environment(\.dismiss) private var dismiss
     let draft: CashEntryDraft
-    @State private var date: Date
+    @State private var date: StoredDateInput
     @State private var documentNumber: String
     @State private var counterparty: String
     @State private var description: String
@@ -274,7 +274,7 @@ struct CashReportEntryEditor: View {
     init(draft: CashEntryDraft) {
         self.draft = draft
         let entry = draft.entry
-        _date = State(initialValue: LoanDates.parse(entry.date))
+        _date = State(initialValue: StoredDateInput(entry.date))
         _documentNumber = State(initialValue: entry.documentNumber)
         _counterparty = State(initialValue: entry.counterparty)
         _description = State(initialValue: entry.description)
@@ -284,16 +284,18 @@ struct CashReportEntryEditor: View {
         _amount = State(initialValue: cents > 0 ? TaxFormat.input(cents) : "")
     }
 
-    private var range: ClosedRange<Date> {
-        LoanDates.parse("\(draft.month)-01")...LoanDates.parse(String(format: "%@-%02d", draft.month,
-                                                                       TaxMonth.lastDay(of: draft.month)))
+    private var range: ClosedRange<Date>? {
+        guard let first = LoanDates.parse("\(draft.month)-01"),
+              let last = LoanDates.parse(String(format: "%@-%02d", draft.month, TaxMonth.lastDay(of: draft.month)))
+        else { return nil }
+        return first...last
     }
 
     private var affected: [CashReport] { store.document.cashReportsAffected(byChangeIn: draft.month) }
 
     private var entry: CashReportEntry? {
-        guard let cents = Money.parse(amount), cents > 0 else { return nil }
-        return CashReportEntry(id: draft.entry.id, date: LoanDates.format(date),
+        guard let day = date.text, let cents = Money.parse(amount), cents > 0 else { return nil }
+        return CashReportEntry(id: draft.entry.id, date: day,
                                documentNumber: documentNumber.trimmingCharacters(in: .whitespacesAndNewlines),
                                counterparty: counterparty.trimmingCharacters(in: .whitespacesAndNewlines),
                                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -315,7 +317,7 @@ struct CashReportEntryEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(draft.isNew ? "Nowa operacja" : "Operacja").font(.title2.bold())
             Form {
-                DatePicker("Data dokumentu", selection: $date, in: range, displayedComponents: .date)
+                StoredDatePicker("Data dokumentu", input: $date, in: range)
                 TextField("Nr dokumentu", text: $documentNumber)
                 TextField("Kontrahent", text: $counterparty)
                 TextField("Opis", text: $description)
@@ -371,6 +373,10 @@ struct CashReportEntryEditor: View {
     }
 
     private func save() {
+        guard date.date != nil else {
+            error = StoredDateInput.missingMessage
+            return
+        }
         guard let entry else {
             error = "Podaj kwotę większą od zera, np. 30,00."
             return
