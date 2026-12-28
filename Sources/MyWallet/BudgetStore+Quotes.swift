@@ -60,7 +60,7 @@ extension BudgetStore {
             guard updateDocument(in: contextID, { $0.upsertInvestmentIncome(updated) }) else {
                 throw StockFXError.invalidResponse
             }
-            save()
+            save(rotatesBackup: false)
             if let errorMessage { return report(errorMessage) }
             return nil
         } catch {
@@ -119,7 +119,7 @@ extension BudgetStore {
                 return true
             }) else { return Self.discardedQuoteMessage }
             goldPriceRevisions[contextID, default: 0] += 1
-            save()
+            save(rotatesBackup: false)
             return nil
         } catch {
             return report("Nie udało się pobrać ceny NBP: \(error.localizedDescription). Zachowano zapisany kurs.")
@@ -198,7 +198,7 @@ extension BudgetStore {
                 return Self.discardedQuoteMessage
             }
             stockPriceRevisions[revisionKey, default: 0] += 1
-            save()
+            save(rotatesBackup: false)
             startDividendRefresh(instrumentID: id, lookup: lookup, in: contextID)
             return nil
         } catch {
@@ -261,7 +261,7 @@ extension BudgetStore {
         guard updateDocument(in: contextID, { $0.upsertStockInstrument(current) }) else {
             return Self.discardedQuoteMessage
         }
-        save()
+        save(rotatesBackup: false)
         return nil
     }
 
@@ -322,7 +322,7 @@ extension BudgetStore {
                 })
             }) else { return Self.discardedQuoteMessage }
             cryptoPriceRevisions[request, default: 0] += 1
-            save()
+            save(rotatesBackup: false)
             return nil
         } catch {
             guard cryptoPriceRevisions[request, default: 0] == revision,
@@ -389,7 +389,7 @@ extension BudgetStore {
                 return true
             }) else { return Self.discardedQuoteMessage }
             silverPriceRevisions[contextID, default: 0] += 1
-            save()
+            save(rotatesBackup: false)
             return nil
         } catch {
             return report("Nie udało się pobrać ceny srebra: \(error.localizedDescription). Zachowano zapisany kurs.")
@@ -433,7 +433,7 @@ extension BudgetStore {
                     discarded = true
                     continue
                 }
-                save()
+                save(rotatesBackup: false)
             } catch {
                 failures.append("\(currency.rawValue): \(error.localizedDescription)")
             }

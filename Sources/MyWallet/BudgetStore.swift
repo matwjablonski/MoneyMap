@@ -109,6 +109,8 @@ final class BudgetStore: ObservableObject {
     private var lastSavedFile: MoneyMapFile?
     private var lastSavedData: Data?
     private var pendingFile: MoneyMapFile?
+    /// Whether the waiting save contains a change made by the user; see `save(rotatesBackup:)`.
+    private var pendingRotatesBackup = false
     /// Original bytes of a legacy file that must be backed up before the first format-2 write.
     private var pendingContextsBackup: Data?
     private var remoteSaveTask: Task<Void, Never>?
@@ -421,9 +423,11 @@ final class BudgetStore: ObservableObject {
         isLoading = false
     }
 
-    func save() {
+    /// Pass `rotatesBackup: false` when the app itself changed the data (quotes, alerts), not the user.
+    func save(rotatesBackup: Bool = true) {
         guard !isLoadBlocked else { return }
         if isLoading {
+            pendingRotatesBackup = rotatesBackup || (hasPendingSave && pendingRotatesBackup)
             pendingFile = file
             hasPendingSave = true
             errorMessage = "Budżet zmienił się podczas przełączania folderu. Ponów zapis po zakończeniu operacji."
@@ -439,6 +443,7 @@ final class BudgetStore: ObservableObject {
                 pendingContextsBackup = nil
             } catch {
                 pendingFile = file
+                pendingRotatesBackup = rotatesBackup
                 hasPendingSave = true
                 if let lastSavedFile { file = lastSavedFile }
                 errorMessage = "Nie udało się zachować kopii budżetu przed zmianą formatu pliku, więc zmian nie zapisano: \(error.localizedDescription)"
@@ -455,7 +460,8 @@ final class BudgetStore: ObservableObject {
             isSaving = true
             remoteSaveTask = Task { [weak self] in
                 await previous?.value
-                await self?.persistRemote(snapshot, target: target, backupDirectory: backupDirectory)
+                await self?.persistRemote(snapshot, target: target, backupDirectory: backupDirectory,
+                                          rotatesBackup: rotatesBackup)
             }
             return
         }
@@ -469,7 +475,8 @@ final class BudgetStore: ObservableObject {
             let data = try JSONEncoder().encode(file)
             let backupNames = migrationBackupNames(for: file)
             try BudgetFileIO.write(data, to: fileURL, coordinated: scopedFolder != nil,
-                                   localBackupDirectory: localBackupDirectory) { [self] currentData in
+                                   localBackupDirectory: localBackupDirectory,
+                                   rotatesBackup: rotatesBackup) { [self] currentData in
                 guard BudgetFileIO.sameContents(currentData, lastSavedData) else {
                     if pendingRecoveryPath == nil {
                         let recoveryDirectory = scopedFolder == nil ? fileURL.deletingLastPathComponent() :
@@ -496,6 +503,7 @@ final class BudgetStore: ObservableObject {
             errorMessage = nil
         } catch {
             pendingFile = file
+            pendingRotatesBackup = rotatesBackup
             hasPendingSave = true
             if let lastSavedFile { file = lastSavedFile }
             errorMessage = "Nie udało się zapisać zmian: \(error.localizedDescription)"
@@ -503,19 +511,24 @@ final class BudgetStore: ObservableObject {
     }
 
     private func persistRemote(_ snapshot: MoneyMapFile, target: URL,
-                               backupDirectory: URL) async {
+                               backupDirectory: URL, rotatesBackup: Bool) async {
         defer {
             remoteSaveCount -= 1
             isSaving = remoteSaveCount > 0
         }
-        guard !hasPendingSave else { return }
+        guard !hasPendingSave else {
+            // An earlier save failed; the waiting file already contains this change too.
+            pendingRotatesBackup = pendingRotatesBackup || rotatesBackup
+            return
+        }
         do {
             let data = try JSONEncoder().encode(snapshot)
             let expected = lastSavedData
             let backupNames = migrationBackupNames(for: snapshot)
             try await Task.detached {
                 try BudgetFileIO.write(data, to: target, coordinated: true,
-                                       localBackupDirectory: backupDirectory) { currentData in
+                                       localBackupDirectory: backupDirectory,
+                                       rotatesBackup: rotatesBackup) { currentData in
                     guard BudgetFileIO.sameContents(currentData, expected) else {
                         throw BudgetPersistenceError.changedOnDisk
                     }
@@ -533,6 +546,7 @@ final class BudgetStore: ObservableObject {
             errorMessage = nil
         } catch {
             pendingFile = file
+            pendingRotatesBackup = rotatesBackup
             hasPendingSave = true
             if let lastSavedFile { file = lastSavedFile }
             let recoveryURL = localBackupDirectory.appendingPathComponent(
@@ -571,7 +585,7 @@ final class BudgetStore: ObservableObject {
         self.pendingFile = nil
         hasPendingSave = false
         file = pendingFile
-        save()
+        save(rotatesBackup: pendingRotatesBackup)
     }
 
     func discardPendingSave() {

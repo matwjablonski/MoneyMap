@@ -10,6 +10,20 @@ struct TaxSheetRow: Equatable {
     var paidDate: String?
 }
 
+/// An amount cell the parser could not read; it is not imported.
+struct TaxSheetUnreadAmount: Hashable {
+    /// Line number in the file, counted from 1.
+    var line: Int
+    var column: String
+    var month: String
+    var text: String
+}
+
+struct TaxSheet: Equatable {
+    var rows: [TaxSheetRow] = []
+    var unreadAmounts: [TaxSheetUnreadAmount] = []
+}
+
 enum TaxSheetError: LocalizedError, Equatable {
     case unrecognizedLayout
 
@@ -21,7 +35,7 @@ enum TaxSheetError: LocalizedError, Equatable {
 /// Reads the sheet layout: row 1 tax names over groups of four columns (Kwota, Status, Termin płatności,
 /// Data płatności), row 2 headers, then one row per period "MM.yyyy"; other rows (such as sums) are ignored.
 enum TaxSheetParser {
-    static func parse(_ text: String) throws -> [TaxSheetRow] {
+    static func parse(_ text: String) throws -> TaxSheet {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.split(separator: ";", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) } }
         guard lines.count >= 2 else { throw TaxSheetError.unrecognizedLayout }
@@ -30,11 +44,18 @@ enum TaxSheetParser {
             lines[1].count > index + 3 && lines[1][index].lowercased() == "kwota"
         }) else { throw TaxSheetError.unrecognizedLayout }
 
-        var rows: [TaxSheetRow] = []
-        for cells in lines.dropFirst(2) {
+        var sheet = TaxSheet()
+        for (lineIndex, cells) in lines.enumerated().dropFirst(2) {
             guard let first = cells.first, let month = month(first) else { continue }
-            for (index, column) in groups where cells.count > index + 3 {
-                guard let amount = amount(cells[index]) else { continue }
+            // A row may end early; its missing cells are blank.
+            let cells = cells + Array(repeating: "", count: max(0, lines[1].count - cells.count))
+            for (index, column) in groups {
+                guard !isEmptyAmount(cells[index]) else { continue }
+                guard let amount = amount(cells[index]) else {
+                    sheet.unreadAmounts.append(TaxSheetUnreadAmount(line: lineIndex + 1, column: column, month: month,
+                                                                    text: cells[index]))
+                    continue
+                }
                 let due = date(cells[index + 2])
                 if amount == 0 && due == nil { continue }
                 let status: TaxPaymentStatus = switch cells[index + 1].lowercased() {
@@ -42,32 +63,40 @@ enum TaxSheetParser {
                 case "umorzono": .remitted
                 default: .due
                 }
-                rows.append(TaxSheetRow(column: column, month: month, amountCents: amount, status: status,
-                                        dueDate: due, paidDate: status == .due ? nil : date(cells[index + 3])))
+                sheet.rows.append(TaxSheetRow(column: column, month: month, amountCents: amount, status: status,
+                                              dueDate: due, paidDate: status == .due ? nil : date(cells[index + 3])))
             }
         }
-        return rows
+        return sheet
     }
 
-    /// "05.2026" → "2026-05".
+    /// "05.2026" or "5.2026" → "2026-05".
     static func month(_ text: String) -> String? {
         let parts = text.split(separator: ".")
-        guard parts.count == 2, parts[0].count == 2, parts[1].count == 4 else { return nil }
-        let value = "\(parts[1])-\(parts[0])"
+        guard parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 4 else { return nil }
+        let value = "\(parts[1])-\(parts[0].count == 1 ? "0" : "")\(parts[0])"
         return TaxMonth.isValid(value) ? value : nil
     }
 
-    /// "1.234,56 PLN" → 123456; empty or "-" → nil.
+    private static func withoutCurrency(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s*(PLN|zł)\s*$"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A cell without an amount: blank or a dash, with or without the currency.
+    static func isEmptyAmount(_ text: String) -> Bool { ["", "-", "–", "—"].contains(withoutCurrency(text)) }
+
+    /// "1.234,56 PLN", "1 234,56" or "1234,56" → 123456. Anything else is nil rather than a guess: other
+    /// separators, more than two decimals, negative amounts and amounts over `Money.maxCents`.
     static func amount(_ text: String) -> Int? {
-        var value = text.replacingOccurrences(of: "PLN", with: "")
-        value.removeAll { $0 == "." || $0.isWhitespace }
-        value = value.replacingOccurrences(of: ",", with: ".")
-        guard !value.isEmpty, value != "-", let decimal = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
-              decimal >= 0 else { return nil }
-        var cents = decimal * 100
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &cents, 0, .plain)
-        return NSDecimalNumber(decimal: rounded).intValue
+        let value = withoutCurrency(text)
+        guard value.range(of: #"^([0-9]+|[0-9]{1,3}(\.[0-9]{3})+|[0-9]{1,3}(\s[0-9]{3})+)(,[0-9]{1,2})?$"#,
+                          options: .regularExpression) != nil else { return nil }
+        let digits = value.filter { $0 != "." && !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
+        // `Decimal` can wrap around on very long numbers, so limit the length before converting.
+        guard digits.count <= 20, let decimal = Decimal(string: digits, locale: Locale(identifier: "en_US_POSIX")),
+              decimal * 100 <= Decimal(Money.maxCents) else { return nil }
+        return NSDecimalNumber(decimal: decimal * 100).intValue
     }
 
     /// "20.06.2026" or "2026-06-20" → "2026-06-20"; anything else (e.g. "nie dotyczy") → nil.
@@ -96,6 +125,8 @@ struct TaxImportPlan: Equatable {
     /// Imported payments whose period overlaps an existing payment of the same tax.
     var conflictingPaymentIDs: Set<String> = []
     var corrections: [TaxDateCorrection] = []
+    /// Amount cells left out because they could not be read, shown in the preview.
+    var unreadAmounts: [TaxSheetUnreadAmount] = []
 }
 
 enum TaxImportPlanner {
@@ -114,9 +145,10 @@ enum TaxImportPlanner {
         }
     }
 
-    static func plan(rows: [TaxSheetRow], document: BudgetDocument, contextKind: FinanceContextKind,
-                     newID: () -> String = { UUID().uuidString }) -> TaxImportPlan {
+    static func plan(rows: [TaxSheetRow], unreadAmounts: [TaxSheetUnreadAmount] = [], document: BudgetDocument,
+                     contextKind: FinanceContextKind, newID: () -> String = { UUID().uuidString }) -> TaxImportPlan {
         var plan = TaxImportPlan()
+        plan.unreadAmounts = unreadAmounts
         var columns: [String] = []
         for row in rows where !columns.contains(row.column) { columns.append(row.column) }
 
@@ -130,15 +162,23 @@ enum TaxImportPlanner {
             }
             var tax = existing ?? TaxObligation.make(kind: kind, contextKind: contextKind, startPeriod: columnRows[0].month,
                                                      name: kind == .other ? column : nil, id: newID())
-            let indices = columnRows.map { TaxMonth.index($0.month)! }
-            var payments: [TaxPayment] = []
-            for (position, row) in columnRows.enumerated() {
-                let month = indices[position]
-                let previous = position > 0 ? indices[position - 1] : nil
-                let next = position + 1 < indices.count ? indices[position + 1] : nil
+            // Months with an unreadable amount still count when telling monthly from quarterly payments;
+            // zeros and notes such as "nie dotyczy" are not payments.
+            let unreadMonths = unreadAmounts.filter { cell in
+                cell.column == column && cell.text.contains { ("1"..."9").contains($0) }
+            }.map(\.month)
+            let known = Set(columnRows.map(\.month) + unreadMonths)
+                .map { TaxMonth.index($0)! }.sorted()
+            func period(endingIn month: Int) -> TaxPeriod {
+                let previous = known.last { $0 < month }
+                let next = known.first { $0 > month }
                 let isQuarter = month % 3 == 2 &&
                     (previous.map { month - $0 == 3 } ?? next.map { $0 - month == 3 } ?? false)
-                let period = TaxPeriod(start: TaxMonth.month(isQuarter ? month - 2 : month), end: row.month)
+                return TaxPeriod(start: TaxMonth.month(isQuarter ? month - 2 : month), end: TaxMonth.month(month))
+            }
+            var payments: [TaxPayment] = []
+            for row in columnRows {
+                let period = period(endingIn: TaxMonth.index(row.month)!)
                 let expected = tax.dueDate(for: period)
                 let payment = TaxPayment(id: newID(), taxID: tax.id, periodStart: period.start, periodEnd: period.end,
                                          amountCents: row.amountCents!, dueDate: row.dueDate ?? expected,
@@ -153,7 +193,7 @@ enum TaxImportPlanner {
             }
             if existing == nil {
                 tax.frequency = payments.last.map { $0.periodStart == $0.periodEnd ? .monthly : .quarterly } ?? .monthly
-                tax.startPeriod = payments[0].periodStart
+                tax.startPeriod = period(endingIn: known[0]).start
                 plan.newTaxes.append(tax)
             }
             plan.payments += payments

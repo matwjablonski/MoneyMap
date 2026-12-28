@@ -155,20 +155,49 @@ enum BudgetFileIO {
         try data.write(to: url, options: .withoutOverwriting)
     }
 
+    static let dailyBackupLimit = 30
+
+    /// Keeps the budget as it was before the first save of the day in `backups/<prefix>yyyy-MM-dd.json`
+    /// and removes the oldest such files over the limit. Never touches files with other names.
+    static func keepDailyBackup(_ data: Data, prefix: String, on date: Date, in directory: URL) throws {
+        let folder = directory.appendingPathComponent("backups", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        let url = folder.appendingPathComponent("\(prefix)\(formatter.string(from: date)).json")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        let pattern = "^\(NSRegularExpression.escapedPattern(for: prefix))[0-9]{4}-[0-9]{2}-[0-9]{2}\\.json$"
+        let kept = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0.range(of: pattern, options: .regularExpression) != nil }.sorted()
+        for name in kept.dropLast(dailyBackupLimit) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// `rotatesBackup` is false for automatic saves (such as quotes), so that the previous-version
+    /// backup keeps the state from before the user's last change.
     static func write(_ data: Data, to url: URL, coordinated: Bool,
-                      localBackupDirectory: URL,
+                      localBackupDirectory: URL, rotatesBackup: Bool = true,
                       validateCurrent: @escaping (Data?) throws -> Void) throws {
         let operation: (URL) throws -> Void = { writableURL in
             let existing = FileManager.default.fileExists(atPath: writableURL.path)
                 ? try Data(contentsOf: writableURL) : nil
             try validateCurrent(existing)
             if let existing {
-                let backup = coordinated
-                    ? localBackupDirectory.appendingPathComponent("budget-icloud-previous.json")
-                    : writableURL.deletingLastPathComponent().appendingPathComponent("budget-previous.json")
-                try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(),
-                                                        withIntermediateDirectories: true)
-                try existing.write(to: backup, options: .atomic)
+                // An extra copy: when it fails, the user's change is still saved.
+                try? keepDailyBackup(existing, prefix: coordinated ? "budget-icloud-" : "budget-",
+                                     on: Date(), in: localBackupDirectory)
+                if rotatesBackup {
+                    let backup = coordinated
+                        ? localBackupDirectory.appendingPathComponent("budget-icloud-previous.json")
+                        : writableURL.deletingLastPathComponent().appendingPathComponent("budget-previous.json")
+                    try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(),
+                                                            withIntermediateDirectories: true)
+                    try existing.write(to: backup, options: .atomic)
+                }
             }
             try data.write(to: writableURL, options: .atomic)
         }

@@ -32,7 +32,7 @@ private func ids() -> () -> String {
         line("11.2019", cit: ["", "", "2019-12-20", ""], pit: ["700,00 PLN", "", "2019-12-20", ""]),
         line("12.2026"),
     ])
-    let rows = try TaxSheetParser.parse(text)
+    let rows = try TaxSheetParser.parse(text).rows
     #expect(rows == [
         TaxSheetRow(column: "PIT", month: "2026-05", amountCents: 100_000, status: .paid,
                     dueDate: "2026-06-20", paidDate: "2026-06-18"),
@@ -61,7 +61,7 @@ private func ids() -> () -> String {
              zus: ["300,00 PLN", "Zapłacono", "2019-10-15", "2019-10-11"]),
         line("10.2019", zus: ["300,00 PLN", "Zapłacono", "2019-11-15", "2019-11-12"]),
     ])
-    let plan = TaxImportPlanner.plan(rows: try TaxSheetParser.parse(text),
+    let plan = TaxImportPlanner.plan(rows: try TaxSheetParser.parse(text).rows,
                                      document: MoneyMapFile.emptyDocument(month: "2019-12"),
                                      contextKind: .limitedCompany, newID: ids())
     let vat = try #require(plan.newTaxes.first { $0.kind == .vat })
@@ -81,7 +81,7 @@ private func ids() -> () -> String {
     let rows = try TaxSheetParser.parse(sheet([
         line("05.2026", pit: ["100,00 PLN", "Zapłacono", "2026-06-22", "2026-06-18"],
              zus: ["100,00 PLN", "Zapłacono", "2026-06-22", "2026-06-18"]),
-    ]))
+    ])).rows
     var document = MoneyMapFile.emptyDocument(month: "2026-05")
     let zus = TaxObligation.make(kind: .zus, contextKind: .soleProprietorship, startPeriod: "2026-01", id: "zus")
     let added = document.upsertTax(zus)
@@ -100,7 +100,7 @@ private func ids() -> () -> String {
         line("05.2025", zus: ["2.000,00 PLN", "Zapłacono", "2025-06-16", "2025-05-12"]),
         line("09.2024", zus: ["1.500,00 PLN", "Zapłacono", "2025-10-15", "2024-10-15"]),
         line("08.2026", pit: ["2.100,00 PLN", "Zapłacono", "2026-09-21", "2025-09-17"]),
-    ]))
+    ])).rows
     let plan = TaxImportPlanner.plan(rows: rows, document: MoneyMapFile.emptyDocument(month: "2026-05"),
                                      contextKind: .limitedCompany, newID: ids())
     let found = plan.corrections.map { "\($0.field == .dueDate ? "due" : "paid") \($0.original)→\($0.suggested)" }
@@ -112,7 +112,7 @@ private func ids() -> () -> String {
     let rows = try TaxSheetParser.parse(sheet([
         line("09.2024", zus: ["1.500,00 PLN", "Zapłacono", "2025-10-15", "2024-10-15"]),
         line("08.2026", pit: ["2.100,00 PLN", "Zapłacono", "2026-09-21", "2025-09-17"]),
-    ]))
+    ])).rows
     var document = MoneyMapFile.emptyDocument(month: "2026-05")
     var plan = TaxImportPlanner.plan(rows: rows, document: document, contextKind: .limitedCompany, newID: ids())
     let rejected = try #require(plan.corrections.firstIndex { $0.field == .paidDate })
@@ -128,7 +128,7 @@ private func ids() -> () -> String {
     let rows = try TaxSheetParser.parse(sheet([
         line("05.2026", pit: ["100,00 PLN", "Zapłacono", "2026-06-22", "2026-06-18"]),
         line("06.2026", pit: ["200,00 PLN", "", "2026-07-20", ""]),
-    ]))
+    ])).rows
     var document = MoneyMapFile.emptyDocument(month: "2026-05")
     let first = TaxImportPlanner.plan(rows: rows, document: document, contextKind: .soleProprietorship, newID: ids())
     let applied = document.apply(first, overwriteConflicts: false)
@@ -155,7 +155,7 @@ private func ids() -> () -> String {
     var document = MoneyMapFile.emptyDocument(month: "2020-03")
     let rows = try TaxSheetParser.parse(sheet([
         line("03.2020", zus: ["200,50 PLN", "Umorzono", "2020-04-15", "2020-05-20"]),
-    ]))
+    ])).rows
     let applied = document.apply(TaxImportPlanner.plan(rows: rows, document: document,
                                                         contextKind: .limitedCompany, newID: ids()),
                                  overwriteConflicts: false)
@@ -168,8 +168,87 @@ private func ids() -> () -> String {
     let rows = try TaxSheetParser.parse(sheet([
         line("03.2025", zus: ["1.800,00 PLN", "Zapłacono", "2025-04-15", "2025-03-28"]),
         line("05.2025", zus: ["2.000,00 PLN", "Zapłacono", "2025-06-16", "2025-05-12"]),
-    ]))
+    ])).rows
     let plan = TaxImportPlanner.plan(rows: rows, document: MoneyMapFile.emptyDocument(month: "2025-05"),
                                      contextKind: .limitedCompany, newID: ids())
     #expect(plan.corrections.map(\.original) == ["2025-05-12"])
+}
+
+@Test func amountsAcceptOnlyThePolishFormat() {
+    for (text, cents) in [("1234,56", 123_456), ("1.234,56", 123_456), ("1 234,56 PLN", 123_456),
+                          ("1\u{00a0}234\u{00a0}567,8 zł", 123_456_780), ("1.234", 123_400), ("0", 0),
+                          ("100.000.000.000,00", Money.maxCents)] {
+        #expect(TaxSheetParser.amount(text) == cents, "\(text)")
+    }
+    for text in ["1 234.56", "1234.56", "12abc", "1½", "-30,00", "(30,00)", "1.23", "1.2345", "1.234 567", "1,234",
+                 "100.000.000.000,01", "100000000000000000000", String(repeating: "9", count: 165)] {
+        #expect(TaxSheetParser.amount(text) == nil, "\(text)")
+    }
+}
+
+@Test func unreadableAmountsAreReportedAndNotImported() throws {
+    let result = try TaxSheetParser.parse(sheet([
+        line("01.2026", pit: ["1 234.56", "Zapłacono", "2026-02-20", "2026-02-19"],
+             zus: ["100,00 PLN", "Zapłacono", "2026-02-20", "2026-02-19"]),
+        line("02.2026", cit: ["-", "", "", ""], vat: ["-30,00 PLN", "", "", ""], zus: ["- PLN", "", "", ""]),
+    ]))
+    #expect(result.rows.map(\.amountCents) == [10_000])
+    #expect(result.unreadAmounts == [
+        TaxSheetUnreadAmount(line: 3, column: "PIT", month: "2026-01", text: "1 234.56"),
+        TaxSheetUnreadAmount(line: 4, column: "VAT", month: "2026-02", text: "-30,00 PLN"),
+    ])
+}
+
+@Test func aSheetWithOnlyUnreadableAmountsStillReportsThem() throws {
+    let result = try TaxSheetParser.parse(sheet([line("01.2026", pit: ["12abc", "", "", ""])]))
+    #expect(result.rows.isEmpty)
+    #expect(result.unreadAmounts.map(\.text) == ["12abc"])
+}
+
+@Test func unreadableMonthsNeverTurnAMonthlyTaxIntoAQuarterlyOne() throws {
+    func vat(_ month: String, _ amount: String) -> String { line(month, vat: [amount, "Zapłacono", "", ""]) }
+    let result = try TaxSheetParser.parse(sheet([
+        vat("02.2026", "1 234.56"), vat("03.2026", "100,00"), vat("04.2026", "1 234.56"),
+        vat("05.2026", "1 234.56"), vat("06.2026", "200,00"),
+    ]))
+    let plan = TaxImportPlanner.plan(rows: result.rows, unreadAmounts: result.unreadAmounts,
+                                     document: MoneyMapFile.emptyDocument(month: "2026-06"),
+                                     contextKind: .limitedCompany, newID: ids())
+    #expect(plan.payments.map { "\($0.periodStart)..\($0.periodEnd)" } == ["2026-03..2026-03", "2026-06..2026-06"])
+    #expect(plan.newTaxes.map(\.frequency) == [.monthly])
+    #expect(plan.newTaxes.map(\.startPeriod) == ["2026-02"])
+    #expect(plan.unreadAmounts.count == 3)
+}
+
+@Test func anUnreadableQuarterKeepsTheTaxQuarterly() throws {
+    let result = try TaxSheetParser.parse(sheet([
+        line("03.2026", vat: ["12abc", "", "", ""]), line("06.2026", vat: ["100,00", "", "", ""]),
+        line("09.2026", vat: ["200,00", "", "", ""]),
+    ]))
+    let plan = TaxImportPlanner.plan(rows: result.rows, unreadAmounts: result.unreadAmounts,
+                                     document: MoneyMapFile.emptyDocument(month: "2026-09"),
+                                     contextKind: .limitedCompany, newID: ids())
+    #expect(plan.payments.map(\.periodStart) == ["2026-04", "2026-07"])
+    #expect(plan.newTaxes.map(\.frequency) == [.quarterly])
+    #expect(plan.newTaxes.map(\.startPeriod) == ["2026-01"])
+}
+
+@Test func shortRowsAndOneDigitMonthsAreRead() throws {
+    let result = try TaxSheetParser.parse(header + "04.2026;1 234.56;Zapłacono\n5.2026;100,00\n")
+    #expect(result.rows.map(\.month) == ["2026-05"])
+    #expect(result.unreadAmounts.map(\.month) == ["2026-04"])
+}
+
+@Test(arguments: ["–", "—", "nie dotyczy", "0.00"])
+func placeholdersInEmptyMonthsKeepTheTaxQuarterly(placeholder: String) throws {
+    let result = try TaxSheetParser.parse(sheet([
+        line("03.2026", vat: ["100,00", "", "", ""]), line("04.2026", vat: [placeholder, "", "", ""]),
+        line("05.2026", vat: [placeholder, "", "", ""]), line("06.2026", vat: ["200,00", "", "", ""]),
+    ]))
+    let plan = TaxImportPlanner.plan(rows: result.rows, unreadAmounts: result.unreadAmounts,
+                                     document: MoneyMapFile.emptyDocument(month: "2026-06"),
+                                     contextKind: .limitedCompany, newID: ids())
+    #expect(plan.payments.map(\.periodStart) == ["2026-01", "2026-04"])
+    #expect(plan.newTaxes.map(\.frequency) == [.quarterly])
+    #expect(plan.unreadAmounts.isEmpty == ["–", "—"].contains(placeholder))
 }

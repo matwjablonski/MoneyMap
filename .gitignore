@@ -7,3 +7,9 @@ data/
 backups/
 budget.json
 budget-*.json
+# Financial imports, exports and downloaded history; the repository is public.
+*.csv
+*.xls
+*.xlsx
+*.pdf
+market-history.json

@@ -19,13 +19,22 @@ The repository contains only an empty public `seed.json` and brand graphics. Fin
 
 In **Ustawienia → Miejsce przechowywania danych**, choose a folder in iCloud Drive. Money Map stores `budget.json` there and remembers the folder on this Mac. If the folder has no budget file, the app copies the current budget into it; it never deletes the local original. If the folder already has a budget, the app opens that file and leaves the local one unchanged. On another Mac, choose the same folder to open its budget. If the selected folder is unavailable on launch, the app blocks editing until it can read that file or you select another folder. Switching back to local data is available in settings.
 
+## Backups
+
+Backups are kept on this Mac in `~/Library/Application Support/MyWallet`, also when the budget is in iCloud Drive:
+
+- `budget-previous.json` (`budget-icloud-previous.json` for a selected folder) holds the budget from before your last change. Automatic price updates do not replace it.
+- `backups/budget-YYYY-MM-DD.json` (`backups/budget-icloud-YYYY-MM-DD.json`) holds the budget from before the first save of that day. The newest 30 of each kind are kept.
+
+To restore one, quit Money Map, copy the current `budget.json` somewhere safe, and replace it with the chosen backup renamed to `budget.json`. With a selected folder, the file to replace is the one in that folder. Backups can still contain data you have removed from the app, including removed contexts.
+
 ## Finance contexts
 
 The menu at the top of the sidebar switches between finance contexts: the private/family one and any added sole proprietorships (JDG) or limited companies (sp. z o.o.). Each context has its own data; all of them are stored in the same `budget.json`, which now uses file format 2 and cannot be opened by older versions of the app. On the first launch of a version with contexts, the app saves the previous file as `budget-before-contexts.json` in the local backup folder (`~/Library/Application Support/MyWallet`). Contexts can be renamed or removed in **Ustawienia → Konteksty**; the private context cannot be removed.
 
 ## Taxes
 
-The **Podatki** section records the taxes and contributions each context pays (for example PIT, CIT, VAT, ZUS or property tax), each with its own frequency and due-date rule. Default deadlines follow Polish rules, and a deadline on a Saturday, Sunday or public holiday moves to the next business day; both can be changed in the tax settings (in Podatki or **Ustawienia → Konteksty**). Amounts are entered by hand or imported from a tax spreadsheet (CSV); Money Map does not calculate taxes. Each payment appears in **Wydatki** in the month of its due date, and marking it paid in either place updates both. Saving taxes upgrades `budget.json` to file format 5, which older versions of the app cannot open; the app first keeps the previous file as `budget-before-taxes.json` in the local backup folder.
+The **Podatki** section records the taxes and contributions each context pays (for example PIT, CIT, VAT, ZUS or property tax), each with its own frequency and due-date rule. Default deadlines follow Polish rules, and a deadline on a Saturday, Sunday or public holiday moves to the next business day; both can be changed in the tax settings (in Podatki or **Ustawienia → Konteksty**). Amounts are entered by hand or imported from a tax spreadsheet (CSV, with Polish amounts such as `1.234,56`; the preview lists cells it could not read); Money Map does not calculate taxes. Each payment appears in **Wydatki** in the month of its due date, and marking it paid in either place updates both. Saving taxes upgrades `budget.json` to file format 5, which older versions of the app cannot open; the app first keeps the previous file as `budget-before-taxes.json` in the local backup folder.
 
 ## Cash report
 
