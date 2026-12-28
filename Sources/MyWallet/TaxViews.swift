@@ -297,9 +297,8 @@ struct TaxWorkspaceView: View {
                 store.errorMessage = "Arkusz nie zawiera żadnych kwot podatków."
                 return
             }
-            var plan = TaxImportPlanner.plan(rows: sheet.rows, document: document, contextKind: contextKind)
-            plan.unreadAmounts = sheet.unreadAmounts
-            importPlan = plan
+            importPlan = TaxImportPlanner.plan(rows: sheet.rows, unreadAmounts: sheet.unreadAmounts,
+                                               document: document, contextKind: contextKind)
         } catch {
             store.errorMessage = "Nie udało się wczytać arkusza: \(error.localizedDescription)"
         }
