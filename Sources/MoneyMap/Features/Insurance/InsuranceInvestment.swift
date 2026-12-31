@@ -116,6 +116,57 @@ struct InsuranceInvestment: Codable, Equatable {
              (confirmedGuaranteedSurrenderCents != nil && confirmedValueDate != nil))
     }
 
+    /// False when a date is missing or unreadable, or the dates do not give whole years. Schedule rows cannot
+    /// be saved then.
+    var hasUsableDates: Bool {
+        guard termYears != nil else { return false }
+        guard let confirmedValueDate else {
+            return guaranteeBasis != .manual || confirmedGuaranteedSurrenderCents == nil
+        }
+        return Self.date(confirmedValueDate) != nil
+    }
+
+    /// True when a row is wrong whatever the terms are, so only correcting the schedule helps.
+    var hasScheduleErrors: Bool {
+        !years.allSatisfy(\.isValid) || Set(years.map(\.year)).count != years.count
+    }
+
+    /// Contract years that can have a schedule row; nil when there are none.
+    var scheduleYears: ClosedRange<Int>? {
+        guard let termYears, openingBalanceThroughYear >= 0, openingBalanceThroughYear < termYears else { return nil }
+        return openingBalanceThroughYear + 1...termYears
+    }
+
+    /// What the user has to correct before the contract can be saved; nil when it is valid.
+    var problem: String? {
+        if isValid { return nil }
+        if !hasUsableDates && hasScheduleErrors {
+            return "Umowa inwestycyjna ma jednocześnie błędne daty i harmonogram, więc nie da się jej poprawić w aplikacji. Przywróć kopię zapasową albo dodaj polisę od nowa."
+        }
+        if !hasUsableDates {
+            return "Brakuje daty w warunkach umowy inwestycyjnej albo daty są nieczytelne lub nie wyznaczają pełnych lat. Popraw je."
+        }
+        if hasScheduleErrors {
+            return "Harmonogram umowy inwestycyjnej ma powtórzony rok lub nieprawidłowe wartości. Popraw go na karcie polisy."
+        }
+        return "Warunki umowy inwestycyjnej są nieprawidłowe. Sprawdź kwoty, salda początkowe i lata harmonogramu."
+    }
+
+    /// Removes only this row, even when a damaged file repeats its year.
+    mutating func removeYear(_ row: InsuranceYearTerms) {
+        if let index = years.firstIndex(of: row) { years.remove(at: index) }
+    }
+
+    /// Replaces `row`, or adds a new one when it is nil. False when another row already has that year.
+    mutating func saveYear(_ updated: InsuranceYearTerms, replacing row: InsuranceYearTerms?) -> Bool {
+        var changed = self
+        if let row { changed.removeYear(row) }
+        guard !changed.years.contains(where: { $0.year == updated.year }) else { return false }
+        changed.years.append(updated)
+        self = changed
+        return true
+    }
+
     func cumulativeBonusCents(through year: Int) -> Int? {
         let value = Decimal(openingDeclaredBonusCents) + years
             .filter { $0.year > openingBalanceThroughYear && $0.year <= year }
