@@ -169,6 +169,7 @@ private struct InsurancePolicyEditor: View {
     @State private var coverEnd: StoredDateInput
     @State private var coverages: [CoverageDraft]
     @State private var frequency: PremiumFrequency
+    @State private var editingInvestment = false
     let onSave: (InsurancePolicy) -> Bool
 
     init(policy: InsurancePolicy, onSave: @escaping (InsurancePolicy) -> Bool) {
@@ -235,6 +236,12 @@ private struct InsurancePolicyEditor: View {
                     } else {
                         Text("Składka polisy inwestycyjnej pochodzi z miesięcznych wpłat w tabeli lat i dopisuje się do wydatków w okresie trwania polisy.")
                             .font(.caption).foregroundStyle(.secondary)
+                        if let problem = policy.investment?.problem {
+                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            if policy.investment?.hasScheduleErrors == false {
+                                Button("Popraw warunki umowy") { editingInvestment = true }
+                            }
+                        }
                     }
                 }
                 .textFieldStyle(.roundedBorder)
@@ -279,9 +286,21 @@ private struct InsurancePolicyEditor: View {
             .padding(24)
         }
         .frame(width: 620, height: 600)
+        .sheet(isPresented: $editingInvestment) {
+            // Kept in this form until the user saves the policy.
+            InsuranceInvestmentEditor(investment: policy.investment) { updated in
+                policy.investment = updated
+                error = nil
+                return true
+            }
+        }
     }
 
     private func save() {
+        if type == .investment, let problem = policy.investment?.problem {
+            error = problem
+            return
+        }
         guard let cents = type == .protection ? 0 : Money.parse(benefit) else {
             error = "Podaj prawidłową kwotę na wypadek śmierci. Wpisz 0, jeśli polisa jej nie przewiduje."
             return

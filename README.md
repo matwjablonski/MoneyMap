@@ -32,7 +32,7 @@ To restore one, quit Money Map, copy the current `budget.json` somewhere safe, a
 
 ## Unreadable dates
 
-If a date in `budget.json` or an imported file cannot be read, the forms for loans, metals, crypto, stocks, movables and insurance show the original text and ask you to choose a date before saving. They do not replace it with today's date. A file with an unreadable date in taxes or cash reports is not opened at all.
+If a date in `budget.json` or an imported file cannot be read, the forms for loans, metals, crypto, stocks, movables and insurance show the original text and ask you to choose a date before saving. They do not replace it with today's date. If the contract of an investment policy has such a date, the policy form asks you to correct the contract terms, and its yearly schedule cannot be edited until then. A contract left over in a policy of another type stays in the file unchanged and does not block saving. A file with an unreadable date in taxes or cash reports is not opened at all.
 
 ## Finance contexts
 

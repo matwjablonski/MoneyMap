@@ -75,7 +75,8 @@ struct InsurancePolicy: Identifiable, Codable, Equatable {
             (1...10_000).contains($0.shareBasisPoints)
         } &&
         (beneficiaries.isEmpty || beneficiaries.reduce(0) { $0 + $1.shareBasisPoints } == 10_000) &&
-        (investment?.isValid ?? true) &&
+        // Other types keep a contract from an earlier type, but nothing reads it.
+        (effectiveType != .investment || (investment?.isValid ?? true)) &&
         hasValidProtectionTerms &&
         (monthlyPremiumCents.map { $0 >= 0 } ?? true) &&
         (premiumStartMonth.map(Self.isValidMonth) ?? true) &&

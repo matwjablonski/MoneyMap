@@ -185,3 +185,91 @@ import Testing
     unknown.years = [terms(1, profit: nil), terms(2, profit: 150_000)]
     #expect(unknown.terminationBenefitCents(for: unknown.years[0], monthsElapsed: 0) == 1_000_000)
 }
+
+private func contract(start: String = "2020-01-01", end: String = "2029-12-31", confirmed: String? = nil,
+                      years: [Int] = [1]) -> InsuranceInvestment {
+    InsuranceInvestment(startDate: start, endDate: end, guaranteeBasis: .manual,
+                        confirmedGuaranteedSurrenderCents: confirmed == nil ? nil : 100_00,
+                        confirmedValueDate: confirmed,
+                        years: years.map {
+                            InsuranceYearTerms(year: $0, baseSurrenderCents: 0, monthlyIncreaseCents: 0,
+                                               bonusShareBasisPoints: 0)
+                        })
+}
+
+private func policy(_ type: InsurancePolicyType?, _ investment: InsuranceInvestment) -> InsurancePolicy {
+    InsurancePolicy(id: "p", insuredPerson: "Osoba Testowa", insurer: "Test", policyNumber: "1", kind: "",
+                    deathBenefitCents: 0, beneficiaries: [], type: type, investment: investment)
+}
+
+@Test func unusedContractWithUnreadableDatesDoesNotBlockSaving() {
+    let broken = contract(start: "nie-data")
+    var document = BudgetDocument(months: [], entries: [], income: [:], reserve: [:], sourceTotals: [:])
+    let saved = document.upsertInsurancePolicy(policy(.life, broken))
+    #expect(saved)
+    #expect(document.allInsurancePolicies.first?.investment == broken)
+}
+
+@Test func investmentPolicyStillNeedsAValidContract() {
+    #expect(!policy(.investment, contract(start: "nie-data")).isValid)
+    #expect(!policy(nil, contract(start: "nie-data")).isValid)
+    #expect(policy(.investment, contract()).isValid)
+}
+
+@Test func contractWithUnusableDatesHasNoScheduleYearsAndNamesTheDates() {
+    for broken in [contract(start: "nie-data"), contract(end: ""), contract(end: "2029-06-30"),
+                   contract(start: "2030-01-01")] {
+        #expect(broken.scheduleYears == nil)
+        #expect(!broken.hasUsableDates)
+        #expect(broken.problem?.contains("daty") == true)
+    }
+    let unreadableConfirmation = contract(confirmed: "nie-data")
+    #expect(!unreadableConfirmation.hasUsableDates)
+    #expect(unreadableConfirmation.problem?.contains("daty") == true)
+}
+
+@Test func repeatedYearIsCorrectedWithoutLosingTheOtherRow() {
+    var investment = contract(years: [1, 1])
+    investment.years[1].baseSurrenderCents = 500_00
+    let (first, second) = (investment.years[0], investment.years[1])
+    #expect(investment.hasUsableDates && investment.hasScheduleErrors)
+    #expect(investment.problem?.contains("Harmonogram") == true)
+
+    var removed = investment
+    removed.removeYear(first)
+    #expect(removed.years == [second])
+    #expect(removed.isValid)
+
+    var renumbered = first
+    renumbered.year = 2
+    let saved = investment.saveYear(renumbered, replacing: first)
+    #expect(saved)
+    #expect(investment.years == [second, renumbered])
+    #expect(investment.isValid)
+    let repeated = investment.saveYear(second, replacing: renumbered)
+    #expect(!repeated)
+    #expect(investment.years == [second, renumbered])
+}
+
+@Test func contractWithBadDatesAndScheduleDoesNotPromiseARepair() {
+    let broken = contract(start: "nie-data", years: [1, 1])
+    #expect(broken.problem?.contains("nie da się jej poprawić") == true)
+}
+
+@Test func confirmedAmountWithoutADateIsReportedAsADateProblem() {
+    var investment = contract(confirmed: "2025-01-01")
+    #expect(investment.problem == nil)
+    investment.confirmedValueDate = nil
+    #expect(!investment.hasUsableDates)
+    #expect(investment.problem?.contains("daty") == true)
+}
+
+@Test func scheduleYearsStartAfterTheOpeningBalance() {
+    var investment = contract(years: [])
+    #expect(investment.problem == nil)
+    investment.openingBalanceThroughYear = 4
+    #expect(investment.scheduleYears == 5...10)
+    investment.openingBalanceThroughYear = 10
+    #expect(investment.scheduleYears == nil)
+    #expect(investment.problem == nil)
+}

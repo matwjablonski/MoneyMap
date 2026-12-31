@@ -8,7 +8,7 @@ private func insuranceAmountInput(_ cents: Int?) -> String {
 
 private struct InsuranceYearDraft: Identifiable {
     let id = UUID()
-    let originalYear: Int?
+    let isNew: Bool
     let terms: InsuranceYearTerms
 }
 
@@ -17,7 +17,8 @@ struct InsuranceInvestmentSection: View {
     let policyID: String
     @State private var editingInvestment = false
     @State private var editingYear: InsuranceYearDraft?
-    @State private var yearPendingDeletion: Int?
+    @State private var yearPendingDeletion: InsuranceYearTerms?
+    @State private var scheduleError: String?
     /// Rows the user opened or closed by hand; past years are closed and the rest open by default.
     @State private var expandedYears: [Int: Bool] = [:]
 
@@ -55,7 +56,7 @@ struct InsuranceInvestmentSection: View {
                 Spacer()
                 Button("Edytuj warunki") { editingInvestment = true }
             }
-            Text("\(investment.startDate) – \(investment.endDate) · \(investment.termYears ?? 0) lat")
+            Text("\(investment.startDate) – \(investment.endDate)\(investment.termYears.map { " · \($0) lat" } ?? "")")
                 .foregroundStyle(.secondary)
             if let snapshot {
                 ProgressView(value: snapshot.progress)
@@ -92,6 +93,8 @@ struct InsuranceInvestmentSection: View {
                 }
                 chart(investment: investment, currentYear: snapshot.currentYear,
                       currentMonths: snapshot.completedMonthsInYear)
+            } else if let problem = investment.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             } else {
                 Text("Umowa jeszcze się nie rozpoczęła lub już się zakończyła.")
                     .foregroundStyle(.secondary)
@@ -101,7 +104,7 @@ struct InsuranceInvestmentSection: View {
                 Spacer()
                 Button {
                     if let year = firstMissingYear(investment) {
-                        editingYear = InsuranceYearDraft(originalYear: nil,
+                        editingYear = InsuranceYearDraft(isNew: true,
                         terms: InsuranceYearTerms(year: year,
                                                   baseSurrenderCents: 0, monthlyIncreaseCents: 0,
                                                   bonusShareBasisPoints: 0))
@@ -109,26 +112,26 @@ struct InsuranceInvestmentSection: View {
                 } label: {
                     Label("Dodaj rok", systemImage: "plus")
                 }
-                .disabled(firstMissingYear(investment) == nil)
+                .disabled(!investment.hasUsableDates || firstMissingYear(investment) == nil)
             }
             if investment.years.isEmpty {
                 Text("Dodaj wartości z warunków polisy dla kolejnych lat.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(investment.years.sorted { $0.year < $1.year }) { year in
+            if let scheduleError { Text(scheduleError).foregroundStyle(.red) }
+            // By position: a damaged file can repeat a year.
+            ForEach(Array(investment.years.sorted { $0.year < $1.year }.enumerated()), id: \.offset) { _, year in
                 yearRow(year, investment: investment, currentYear: snapshot?.currentYear)
             }
             Text("Wartość polisy = bazowa wartość wykupu + powiększenie miesięczne × minione miesiące roku + skumulowana premia roczna × udział. Niegwarantowany zysk jest pokazywany osobno. Przyszłe premie i wpłaty wymagają danych z umowy.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        .onChange(of: investment) { scheduleError = nil }
         .sheet(item: $editingYear) { draft in
-            InsuranceYearEditor(draft: draft, firstYear: investment.openingBalanceThroughYear + 1,
-                                termYears: investment.termYears ?? 0) { updated in
+            InsuranceYearEditor(draft: draft, allowedYears: investment.scheduleYears) { updated in
                 guard var current = store.document.allInsurancePolicies.first(where: { $0.id == policyID }),
                       var terms = current.investment else { return false }
-                terms.years.removeAll { $0.year == draft.originalYear }
-                guard !terms.years.contains(where: { $0.year == updated.year }) else { return false }
-                terms.years.append(updated)
+                guard terms.saveYear(updated, replacing: draft.isNew ? nil : draft.terms) else { return false }
                 current.investment = terms
                 let saved = store.upsertInsurancePolicy(current)
                 // A year the user just changed stays visible even if it is a past one.
@@ -144,9 +147,12 @@ struct InsuranceInvestmentSection: View {
                 if let year = yearPendingDeletion,
                    var current = store.document.allInsurancePolicies.first(where: { $0.id == policyID }),
                    var terms = current.investment {
-                    terms.years.removeAll { $0.year == year }
+                    terms.removeYear(year)
                     current.investment = terms
-                    _ = store.upsertInsurancePolicy(current)
+                    let saved = store.upsertInsurancePolicy(current)
+                    // The store reports a failed write itself.
+                    scheduleError = saved || terms.isValid
+                        ? nil : "Nie udało się usunąć roku \(year.year). Sprawdź pozostałe lata i warunki umowy."
                 }
                 yearPendingDeletion = nil
             }
@@ -178,14 +184,16 @@ struct InsuranceInvestmentSection: View {
                 if !isExpanded {
                     Text("Wykup bazowy \(Money.format(year.baseSurrenderCents))").foregroundStyle(.secondary)
                 }
-                Button { editingYear = InsuranceYearDraft(originalYear: year.year, terms: year) } label: {
+                Button { editingYear = InsuranceYearDraft(isNew: false, terms: year) } label: {
                     Image(systemName: "pencil")
                 }
                 .accessibilityLabel("Edytuj rok \(year.year)")
-                Button(role: .destructive) { yearPendingDeletion = year.year } label: {
+                .disabled(!investment.hasUsableDates || investment.scheduleYears == nil)
+                Button(role: .destructive) { yearPendingDeletion = year } label: {
                     Image(systemName: "trash")
                 }
                 .accessibilityLabel("Usuń rok \(year.year)")
+                .disabled(!investment.hasUsableDates)
             }
             if isExpanded {
                 HStack {
@@ -213,10 +221,8 @@ struct InsuranceInvestmentSection: View {
     }
 
     private func firstMissingYear(_ investment: InsuranceInvestment) -> Int? {
-        guard let termYears = investment.termYears,
-              investment.openingBalanceThroughYear < termYears else { return nil }
         let existing = Set(investment.years.map(\.year))
-        return (investment.openingBalanceThroughYear + 1...termYears).first { !existing.contains($0) }
+        return investment.scheduleYears?.first { !existing.contains($0) }
     }
 
     @ViewBuilder private func chart(investment: InsuranceInvestment, currentYear: Int,
@@ -247,7 +253,7 @@ struct InsuranceInvestmentSection: View {
     }
 }
 
-private struct InsuranceInvestmentEditor: View {
+struct InsuranceInvestmentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var startDate: StoredDateInput
     @State private var endDate: StoredDateInput
@@ -260,6 +266,8 @@ private struct InsuranceInvestmentEditor: View {
     @State private var maturityBase: String
     @State private var error: String?
     let previousYears: [InsuranceYearTerms]
+    /// Problem of the stored contract; this form cannot correct its schedule.
+    let storedProblem: String?
     let onSave: (InsuranceInvestment) -> Bool
 
     init(investment: InsuranceInvestment?, onSave: @escaping (InsuranceInvestment) -> Bool) {
@@ -274,6 +282,7 @@ private struct InsuranceInvestmentEditor: View {
         _openingPaid = State(initialValue: insuranceAmountInput(investment?.openingPaidCapitalCents ?? 0))
         _maturityBase = State(initialValue: insuranceAmountInput(investment?.maturityBaseCents))
         previousYears = investment?.years ?? []
+        storedProblem = investment?.problem
         self.onSave = onSave
     }
 
@@ -357,7 +366,7 @@ private struct InsuranceInvestmentEditor: View {
             maturityBaseCents: maturityBaseCents,
             years: previousYears)
         guard investment.isValid else {
-            error = "Daty muszą wyznaczać pełne lata umowy, a zapisane lata harmonogramu muszą się w nich mieścić."
+            error = investment.hasScheduleErrors ? storedProblem : "Daty muszą wyznaczać pełne lata umowy, a zapisane lata harmonogramu muszą się w nich mieścić."
             return
         }
         guard onSave(investment) else {
@@ -378,11 +387,10 @@ private struct InsuranceYearEditor: View {
     @State private var monthlyContribution: String
     @State private var nonGuaranteedProfit: String
     @State private var error: String?
-    let firstYear: Int
-    let termYears: Int
+    let allowedYears: ClosedRange<Int>?
     let onSave: (InsuranceYearTerms) -> Bool
 
-    init(draft: InsuranceYearDraft, firstYear: Int, termYears: Int,
+    init(draft: InsuranceYearDraft, allowedYears: ClosedRange<Int>?,
          onSave: @escaping (InsuranceYearTerms) -> Bool) {
         _year = State(initialValue: String(draft.terms.year))
         _base = State(initialValue: insuranceAmountInput(draft.terms.baseSurrenderCents))
@@ -391,8 +399,7 @@ private struct InsuranceYearEditor: View {
         _declaredBonus = State(initialValue: insuranceAmountInput(draft.terms.declaredAnnualBonusCents))
         _monthlyContribution = State(initialValue: insuranceAmountInput(draft.terms.monthlyContributionCents))
         _nonGuaranteedProfit = State(initialValue: insuranceAmountInput(draft.terms.nonGuaranteedProfitCents))
-        self.firstYear = firstYear
-        self.termYears = termYears
+        self.allowedYears = allowedYears
         self.onSave = onSave
     }
 
@@ -400,7 +407,7 @@ private struct InsuranceYearEditor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Rok harmonogramu").font(.title2.bold())
-                TextField("Rok umowy (\(firstYear)–\(termYears))", text: $year)
+                TextField("Rok umowy\(allowedYears.map { " (\($0.lowerBound)–\($0.upperBound))" } ?? "")", text: $year)
                 TextField("Bazowa wartość wykupu (PLN)", text: $base)
                 TextField("Powiększenie za miesiąc (PLN)", text: $monthlyIncrease)
                 TextField("Udział w premiach rocznych (%)", text: $bonusShare)
@@ -423,7 +430,7 @@ private struct InsuranceYearEditor: View {
     }
 
     private func save() {
-        guard let yearNumber = Int(year), (firstYear...termYears).contains(yearNumber),
+        guard let yearNumber = Int(year), allowedYears?.contains(yearNumber) == true,
               let baseCents = Money.parse(base),
               let increaseCents = Money.parse(monthlyIncrease),
               let share = Money.parse(bonusShare), (0...10_000).contains(share) else {
@@ -447,7 +454,7 @@ private struct InsuranceYearEditor: View {
             declaredAnnualBonusCents: bonus, monthlyContributionCents: contribution,
             nonGuaranteedProfitCents: profit)
         guard onSave(terms) else {
-            error = "Nie udało się zapisać roku. Sprawdź, czy nie ma już takiego numeru."
+            error = "Nie udało się zapisać roku. Sprawdź, czy nie ma już takiego numeru i czy pozostałe lata są poprawne."
             return
         }
         dismiss()
